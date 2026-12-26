@@ -219,6 +219,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "joint" { return run_joint_shadow() }
     if mode == "physical" { return run_physical_shadow() }
     if mode == "sma" { return run_sma_shadow() }
+    if mode == "sma-read" { return run_sma_read_shadow() }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -11293,4 +11294,39 @@ test "sma read gate oracle_63" {
     assert p.frame[9] == 154
     assert p.frame[10] == 0
     assert p.frame[11] == 2
+}
+
+priv fn run_sma_read_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(profile)=parse_battery_unsigned(1u64) else { return 2 }
+    let .Some(observed_profile)=parse_battery_unsigned(2u64) else { return 2 }
+    let .Some(device)=parse_battery_unsigned(3u64) else { return 2 }
+    let .Some(observed_device)=parse_battery_unsigned(4u64) else { return 2 }
+    let .Some(firmware)=parse_battery_unsigned(5u64) else { return 2 }
+    let .Some(observed_firmware)=parse_battery_unsigned(6u64) else { return 2 }
+    let .Some(fresh)=parse_battery_unsigned(7u64) else { return 2 }
+    let .Some(auth)=parse_battery_unsigned(8u64) else { return 2 }
+    let .Some(hold)=parse_battery_unsigned(9u64) else { return 2 }
+    let .Some(f0)=parse_battery_unsigned(10u64) else { return 2 }
+    let .Some(f1)=parse_battery_unsigned(11u64) else { return 2 }
+    let .Some(f2)=parse_battery_unsigned(12u64) else { return 2 }
+    let .Some(f3)=parse_battery_unsigned(13u64) else { return 2 }
+    let .Some(f4)=parse_battery_unsigned(14u64) else { return 2 }
+    let .Some(r0)=parse_battery_unsigned(15u64) else { return 2 }
+    let .Some(r1)=parse_battery_unsigned(16u64) else { return 2 }
+    let .Some(r2)=parse_battery_unsigned(17u64) else { return 2 }
+    let .Some(r3)=parse_battery_unsigned(18u64) else { return 2 }
+    let .Some(wildcard)=parse_battery_unsigned(19u64) else { return 2 }
+    let .Some(transaction)=parse_battery_unsigned(20u64) else { return 2 }
+    if std.sys.Env.arg(21u64) is .Some(_) { return 2 }
+    if fresh>1 || auth>1 || hold>1 || wildcard>1 { return 2 }
+    let p=sma_read_gate(profile.to_u64(),observed_profile.to_u64(),device.to_u64(),observed_device.to_u64(),firmware,observed_firmware,fresh==1,auth==1,hold==1,[f0,f1,f2,f3,f4],[r0,r1,r2,r3],wildcard==1,transaction)
+    try {
+        std.sys.Stdio.write_out("{\"status\":${p.status},\"frame\":[")?
+        for i in 0..12u64 {
+            if i!=0u64 { std.sys.Stdio.write_out(",")? }
+            std.sys.Stdio.write_out("${p.frame[i]}")?
+        }
+        std.sys.Stdio.write_out("],\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch { std.sys.IoError { .. } => 3 }
 }
