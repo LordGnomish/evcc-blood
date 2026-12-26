@@ -6563,3 +6563,1012 @@ priv fn run_joint_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         0
     } catch { std.sys.IoError { .. } => 3 }
 }
+
+// Experimental physical acceptance under supplied conservative bounds; not control.
+@derive(Copy)
+struct PhysicalSlot { status: u32, soc_lo_wh: u32, soc_hi_wh: u32, phase_ma: [u32;3] }
+priv fn empty_slot(status:u32)->PhysicalSlot {
+    return PhysicalSlot {status:status,soc_lo_wh:0,soc_hi_wh:0,phase_ma:[0u32;3]}
+}
+priv fn ps_ceil(n:u64,d:u64)->u64 {
+    if d == 0 { return 1000000000000000 }
+    let q = n / d
+    if n % d == 0 { return q }
+    return q + 1
+}
+priv fn physical_slot(mode:u32,duration:u32,fresh:bool,hold:bool,grid:bool,single_writer:bool,energy:[u32;3],peak:[u32;3],voltage:[u32;3],pf:[u32;3],limit:[u32;3],background:[u32;3],soc_lo:u32,soc_hi:u32,reserve:u32,capacity:u32,eta_min:u32,eta_max:u32)->PhysicalSlot {
+    if (mode != 1 && mode != 2) || duration == 0 || duration > 3600 || capacity == 0 || capacity > 10000000 || reserve > soc_lo || soc_lo > soc_hi || soc_hi > capacity || eta_min == 0 || eta_min > eta_max || eta_max > 1000 { return empty_slot(0) }
+    let total:u64=0
+    let i:u64=0
+    while i < 3 {
+        if energy[i] > 100000 || peak[i] > 100000 || voltage[i] < 100000 || voltage[i] > 300000 || pf[i] == 0 || pf[i] > 1000 || limit[i] > 1000000 || background[i] > 1000000 { return empty_slot(0) }
+        let e = energy[i].to_u64() * 3600u64
+        let p = peak[i].to_u64() * duration.to_u64()
+        if e > p { return empty_slot(0) }
+        total = total + energy[i].to_u64()
+        i = i+1
+    }
+    if !fresh || hold || !grid || !single_writer { return empty_slot(1) }
+    let out = empty_slot(3)
+    i=0
+    while i < 3 {
+        let num = peak[i].to_u64() * 1000000000u64
+        let den = voltage[i].to_u64() * pf[i].to_u64()
+        let current = ps_ceil(num,den)
+        let upper = current + background[i].to_u64()
+        if upper > limit[i].to_u64() || upper > 1000000 { return empty_slot(2) }
+        out.phase_ma[i] = upper.to_u32()
+        i=i+1
+    }
+    if mode == 1 {
+        let nlo = total * eta_min.to_u64()
+        let nhi = total * eta_max.to_u64()
+        let lo = soc_lo.to_u64() + nlo / 1000u64
+        let hi = soc_hi.to_u64() + ps_ceil(nhi,1000u64)
+        if lo < reserve.to_u64() || hi > capacity.to_u64() || lo > hi { return empty_slot(2) }
+        out.soc_lo_wh=lo.to_u32()
+        out.soc_hi_wh=hi.to_u32()
+    } else {
+        let n = total * 1000u64
+        let sub_lo = ps_ceil(n,eta_min.to_u64())
+        if eta_max == 0 { return empty_slot(0) }
+        let sub_hi = n / eta_max.to_u64()
+        if sub_lo > soc_lo.to_u64() || sub_hi > soc_hi.to_u64() { return empty_slot(2) }
+        let lo = soc_lo.to_u64() - sub_lo
+        let hi = soc_hi.to_u64() - sub_hi
+        if lo < reserve.to_u64() || hi > capacity.to_u64() || lo > hi { return empty_slot(2) }
+        out.soc_lo_wh=lo.to_u32()
+        out.soc_hi_wh=hi.to_u32()
+    }
+    return out
+}
+
+test "physical charge_feasible_floor_and_ceil" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 3
+    assert x.soc_lo_wh == 2540
+    assert x.soc_hi_wh == 2671
+    assert x.phase_ma[0] == 515
+    assert x.phase_ma[1] == 930
+    assert x.phase_ma[2] == 1280
+}
+
+test "physical discharge_feasible_ceil_and_floor" {
+    let x = physical_slot(2, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 3
+    assert x.soc_lo_wh == 1332
+    assert x.soc_hi_wh == 1468
+    assert x.phase_ma[0] == 515
+    assert x.phase_ma[1] == 930
+    assert x.phase_ma[2] == 1280
+}
+
+test "physical zero_energy_background_only" {
+    let x = physical_slot(1, 3600, true, false, true, true, [0u32,0u32,0u32], [0u32,0u32,0u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 3
+    assert x.soc_lo_wh == 2000
+    assert x.soc_hi_wh == 2100
+    assert x.phase_ma[0] == 10
+    assert x.phase_ma[1] == 20
+    assert x.phase_ma[2] == 30
+}
+
+test "physical maximum_integer_products_and_boundaries" {
+    let x = physical_slot(1, 3600, true, false, true, true, [100000u32,100000u32,100000u32], [100000u32,100000u32,100000u32], [300000u32,300000u32,300000u32], [1000u32,1000u32,1000u32], [1000000u32,1000000u32,1000000u32], [666666u32,666666u32,666666u32], 9700000, 9700000, 0, 10000000, 1000, 1000)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10000000
+    assert x.soc_hi_wh == 10000000
+    assert x.phase_ma[0] == 1000000
+    assert x.phase_ma[1] == 1000000
+    assert x.phase_ma[2] == 1000000
+}
+
+test "physical inconsistent_energy_duration_peak" {
+    let x = physical_slot(1, 3600, true, false, true, true, [102u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical energy_above_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [100001u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical peak_above_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [100001u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical duration_zero" {
+    let x = physical_slot(1, 0, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical duration_above_bound" {
+    let x = physical_slot(1, 3601, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical invalid_mode" {
+    let x = physical_slot(0, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical voltage_below_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [99999u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical power_factor_below_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [0u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical background_above_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,1000001u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical capacity_above_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000001, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical efficiency_below_bound" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 0, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical reversed_efficiency_interval" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 951, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical reversed_initial_soc_interval" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2101, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical initial_soc_outside_enclosure" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 400, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical zero_capacity" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 0, 0, 0, 0, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical invalid_before_gate" {
+    let x = physical_slot(1, 0, false, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 0
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical stale_blocked" {
+    let x = physical_slot(1, 3600, false, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 1
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical owner_hold_blocked" {
+    let x = physical_slot(1, 3600, true, true, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 1
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical grid_disconnected_blocked" {
+    let x = physical_slot(1, 3600, true, false, false, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 1
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical single_writer_false_blocked" {
+    let x = physical_slot(1, 3600, true, false, true, false, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 1
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical blocked_precedes_current_and_soc_unsafe" {
+    let x = physical_slot(1, 3600, false, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [0u32,0u32,0u32], [10u32,20u32,30u32], 2000, 2100, 500, 2500, 900, 950)
+    assert x.status == 1
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical phase_current_unsafe" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [514u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical charge_final_soc_unsafe" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 2600, 900, 950)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical discharge_final_soc_unsafe" {
+    let x = physical_slot(2, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 1000, 1100, 500, 10000, 900, 950)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical low_pf_blocks" {
+    let x = physical_slot(1, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical background_alone_blocks" {
+    let x = physical_slot(1, 3600, true, false, true, true, [0u32,0u32,0u32], [0u32,0u32,0u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [2001u32,20u32,30u32], 2000, 2100, 500, 10000, 900, 950)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical max_discharge_underflow" {
+    let x = physical_slot(2, 3600, true, false, true, true, [101u32,200u32,300u32], [101u32,200u32,300u32], [200000u32,220000u32,240000u32], [1000u32,1000u32,1000u32], [2000u32,2000u32,2000u32], [10u32,20u32,30u32], 2000, 2100, 500, 10000, 1, 950)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_00" {
+    let x = physical_slot(1, 300, true, false, true, true, [108u32,13u32,21u32], [2923u32,206u32,1397u32], [203095u32,237500u32,252242u32], [877u32,788u32,988u32], [13548u32,18971u32,3038u32], [1487u32,954u32,793u32], 10000, 10500, 9900, 11000, 702, 866)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_01" {
+    let x = physical_slot(2, 3600, true, false, true, true, [1408u32,734u32,2867u32], [3282u32,1545u32,3572u32], [188482u32,235821u32,253875u32], [987u32,968u32,754u32], [60000u32,60000u32,60000u32], [1638u32,3813u32,1584u32], 10000, 10500, 0, 40000, 795, 897)
+    assert x.status == 3
+    assert x.soc_lo_wh == 3699
+    assert x.soc_hi_wh == 4916
+    assert x.phase_ma[0] == 19281
+    assert x.phase_ma[1] == 10582
+    assert x.phase_ma[2] == 20245
+}
+
+test "physical oracle_02" {
+    let x = physical_slot(1, 900, true, false, true, true, [97u32,522u32,5u32], [676u32,3507u32,182u32], [197361u32,218696u32,189677u32], [754u32,785u32,935u32], [60000u32,60000u32,60000u32], [1920u32,1335u32,4450u32], 10000, 10500, 0, 40000, 868, 965)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10541
+    assert x.soc_hi_wh == 11103
+    assert x.phase_ma[0] == 6463
+    assert x.phase_ma[1] == 21763
+    assert x.phase_ma[2] == 5477
+}
+
+test "physical oracle_03" {
+    let x = physical_slot(2, 3600, true, false, true, true, [158u32,594u32,815u32], [806u32,3661u32,2088u32], [257593u32,204219u32,267881u32], [987u32,740u32,844u32], [10483u32,19318u32,16381u32], [2522u32,4577u32,4484u32], 10000, 10500, 0, 40000, 870, 930)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_04" {
+    let x = physical_slot(1, 1800, true, false, true, true, [195u32,699u32,326u32], [2113u32,2572u32,3579u32], [222353u32,261614u32,184052u32], [797u32,776u32,929u32], [60000u32,60000u32,60000u32], [1957u32,2216u32,4623u32], 10000, 10500, 0, 40000, 874, 957)
+    assert x.status == 3
+    assert x.soc_lo_wh == 11066
+    assert x.soc_hi_wh == 11668
+    assert x.phase_ma[0] == 13881
+    assert x.phase_ma[1] == 14886
+    assert x.phase_ma[2] == 25555
+}
+
+test "physical oracle_05" {
+    let x = physical_slot(2, 300, true, false, true, true, [32u32,117u32,34u32], [1675u32,1806u32,1141u32], [235375u32,180959u32,257097u32], [757u32,900u32,959u32], [60000u32,60000u32,60000u32], [2015u32,3562u32,3713u32], 10000, 10500, 9900, 40000, 877, 892)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_06" {
+    let x = physical_slot(1, 1800, true, false, true, true, [832u32,0u32,1108u32], [3493u32,1632u32,2239u32], [191035u32,227183u32,211894u32], [890u32,769u32,797u32], [14446u32,19381u32,5488u32], [3369u32,1308u32,1003u32], 10000, 10500, 0, 40000, 730, 836)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_07" {
+    let x = physical_slot(2, 900, true, false, true, true, [381u32,712u32,9u32], [3396u32,2899u32,1238u32], [212041u32,217656u32,252223u32], [992u32,835u32,812u32], [60000u32,60000u32,60000u32], [432u32,2455u32,4690u32], 10000, 10500, 0, 11000, 894, 905)
+    assert x.status == 3
+    assert x.soc_lo_wh == 8767
+    assert x.soc_hi_wh == 9283
+    assert x.phase_ma[0] == 16577
+    assert x.phase_ma[1] == 18407
+    assert x.phase_ma[2] == 10735
+}
+
+test "physical oracle_08" {
+    let x = physical_slot(1, 3600, true, false, true, true, [644u32,162u32,177u32], [646u32,2189u32,712u32], [226393u32,202231u32,224632u32], [832u32,978u32,921u32], [60000u32,60000u32,60000u32], [4778u32,4121u32,204u32], 10000, 10500, 0, 40000, 893, 979)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10877
+    assert x.soc_hi_wh == 11463
+    assert x.phase_ma[0] == 8208
+    assert x.phase_ma[1] == 15189
+    assert x.phase_ma[2] == 3646
+}
+
+test "physical oracle_09" {
+    let x = physical_slot(2, 900, true, false, true, true, [600u32,130u32,762u32], [2808u32,2391u32,3402u32], [206052u32,241419u32,262810u32], [898u32,838u32,815u32], [2285u32,6120u32,5575u32], [4164u32,2219u32,4470u32], 10000, 10500, 0, 40000, 850, 896)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_10" {
+    let x = physical_slot(1, 300, true, false, true, true, [167u32,142u32,10u32], [2763u32,3054u32,469u32], [268324u32,241710u32,208721u32], [928u32,752u32,993u32], [60000u32,60000u32,60000u32], [2663u32,1554u32,2689u32], 10000, 10500, 9900, 40000, 850, 871)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10271
+    assert x.soc_hi_wh == 10778
+    assert x.phase_ma[0] == 13760
+    assert x.phase_ma[1] == 18356
+    assert x.phase_ma[2] == 4952
+}
+
+test "physical oracle_11" {
+    let x = physical_slot(2, 1800, true, false, true, true, [68u32,178u32,276u32], [1989u32,896u32,2687u32], [218744u32,241539u32,217103u32], [838u32,788u32,766u32], [60000u32,60000u32,60000u32], [921u32,1732u32,1107u32], 10000, 10500, 0, 40000, 830, 917)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9371
+    assert x.soc_hi_wh == 9931
+    assert x.phase_ma[0] == 11772
+    assert x.phase_ma[1] == 6440
+    assert x.phase_ma[2] == 17265
+}
+
+test "physical oracle_12" {
+    let x = physical_slot(1, 300, true, false, true, true, [44u32,12u32,2u32], [2447u32,1154u32,25u32], [193203u32,256762u32,249434u32], [913u32,835u32,723u32], [16128u32,1983u32,14034u32], [131u32,2206u32,1205u32], 10000, 10500, 0, 40000, 897, 957)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_13" {
+    let x = physical_slot(2, 3600, true, false, true, true, [224u32,482u32,538u32], [3718u32,1037u32,3400u32], [182325u32,214138u32,248449u32], [733u32,996u32,743u32], [60000u32,60000u32,60000u32], [986u32,1353u32,3532u32], 10000, 10500, 0, 40000, 782, 919)
+    assert x.status == 3
+    assert x.soc_lo_wh == 8409
+    assert x.soc_hi_wh == 9147
+    assert x.phase_ma[0] == 28807
+    assert x.phase_ma[1] == 6216
+    assert x.phase_ma[2] == 21951
+}
+
+test "physical oracle_14" {
+    let x = physical_slot(1, 900, true, false, true, true, [48u32,100u32,503u32], [1176u32,471u32,2922u32], [241120u32,255874u32,181655u32], [946u32,795u32,726u32], [60000u32,60000u32,60000u32], [1332u32,2323u32,3654u32], 10000, 10500, 0, 11000, 842, 868)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_15" {
+    let x = physical_slot(2, 3600, true, false, true, true, [1946u32,702u32,1385u32], [2170u32,2897u32,3932u32], [189010u32,188040u32,248655u32], [983u32,892u32,816u32], [18487u32,10858u32,12193u32], [4982u32,4981u32,1592u32], 10000, 10500, 9900, 40000, 826, 921)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_16" {
+    let x = physical_slot(1, 1800, true, false, true, true, [867u32,520u32,84u32], [1797u32,1600u32,1695u32], [184439u32,209353u32,257708u32], [997u32,796u32,877u32], [60000u32,60000u32,60000u32], [1433u32,2620u32,1483u32], 10000, 10500, 0, 40000, 738, 886)
+    assert x.status == 3
+    assert x.soc_lo_wh == 11085
+    assert x.soc_hi_wh == 11804
+    assert x.phase_ma[0] == 11206
+    assert x.phase_ma[1] == 12222
+    assert x.phase_ma[2] == 8983
+}
+
+test "physical oracle_17" {
+    let x = physical_slot(2, 300, true, false, true, true, [20u32,41u32,48u32], [687u32,1570u32,3001u32], [234430u32,186281u32,193375u32], [808u32,876u32,745u32], [60000u32,60000u32,60000u32], [3315u32,4398u32,4645u32], 10000, 10500, 0, 40000, 801, 928)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9863
+    assert x.soc_hi_wh == 10383
+    assert x.phase_ma[0] == 6942
+    assert x.phase_ma[1] == 14020
+    assert x.phase_ma[2] == 25476
+}
+
+test "physical oracle_18" {
+    let x = physical_slot(1, 1800, true, false, true, true, [1438u32,315u32,24u32], [3273u32,1876u32,3395u32], [250814u32,207945u32,228007u32], [824u32,853u32,851u32], [8354u32,4121u32,17636u32], [4861u32,768u32,1431u32], 10000, 10500, 0, 40000, 750, 992)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_19" {
+    let x = physical_slot(2, 900, true, false, true, true, [8u32,38u32,394u32], [184u32,1975u32,3306u32], [218297u32,262743u32,253872u32], [956u32,822u32,996u32], [60000u32,60000u32,60000u32], [4836u32,3435u32,3654u32], 10000, 10500, 0, 40000, 883, 925)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9501
+    assert x.soc_hi_wh == 10025
+    assert x.phase_ma[0] == 5718
+    assert x.phase_ma[1] == 12580
+    assert x.phase_ma[2] == 16729
+}
+
+test "physical oracle_20" {
+    let x = physical_slot(1, 3600, true, false, true, true, [275u32,38u32,619u32], [3770u32,3057u32,1148u32], [261974u32,200549u32,228377u32], [866u32,700u32,900u32], [60000u32,60000u32,60000u32], [1702u32,4805u32,32u32], 10000, 10500, 9900, 40000, 793, 899)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10739
+    assert x.soc_hi_wh == 11338
+    assert x.phase_ma[0] == 18320
+    assert x.phase_ma[1] == 26581
+    assert x.phase_ma[2] == 5618
+}
+
+test "physical oracle_21" {
+    let x = physical_slot(2, 900, true, false, true, true, [77u32,62u32,703u32], [1516u32,379u32,2814u32], [266832u32,191415u32,188690u32], [940u32,861u32,706u32], [11569u32,4860u32,7435u32], [4040u32,1303u32,3586u32], 10000, 10500, 0, 11000, 838, 978)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_22" {
+    let x = physical_slot(1, 300, true, false, true, true, [136u32,27u32,176u32], [2671u32,1730u32,2713u32], [180437u32,214676u32,248306u32], [995u32,887u32,981u32], [60000u32,60000u32,60000u32], [4875u32,566u32,4677u32], 10000, 10500, 0, 40000, 819, 848)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10277
+    assert x.soc_hi_wh == 10788
+    assert x.phase_ma[0] == 19753
+    assert x.phase_ma[1] == 9652
+    assert x.phase_ma[2] == 15815
+}
+
+test "physical oracle_23" {
+    let x = physical_slot(2, 1800, true, false, true, true, [377u32,825u32,128u32], [1449u32,2868u32,2403u32], [244606u32,203993u32,212627u32], [966u32,732u32,773u32], [60000u32,60000u32,60000u32], [4469u32,176u32,4911u32], 10000, 10500, 0, 40000, 859, 940)
+    assert x.status == 3
+    assert x.soc_lo_wh == 8451
+    assert x.soc_hi_wh == 9086
+    assert x.phase_ma[0] == 10602
+    assert x.phase_ma[1] == 19383
+    assert x.phase_ma[2] == 19532
+}
+
+test "physical oracle_24" {
+    let x = physical_slot(1, 300, true, false, true, true, [28u32,133u32,140u32], [1683u32,2934u32,1789u32], [239693u32,211833u32,234775u32], [810u32,957u32,757u32], [5076u32,15075u32,15014u32], [167u32,2802u32,3953u32], 10000, 10500, 0, 40000, 705, 873)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_25" {
+    let x = physical_slot(2, 3600, true, false, true, true, [1555u32,252u32,21u32], [2586u32,913u32,604u32], [196590u32,236480u32,258617u32], [950u32,990u32,839u32], [60000u32,60000u32,60000u32], [2078u32,3725u32,4440u32], 10000, 10500, 9900, 40000, 712, 751)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_26" {
+    let x = physical_slot(1, 900, true, false, true, true, [289u32,60u32,71u32], [2924u32,1051u32,1118u32], [239987u32,266441u32,235254u32], [715u32,921u32,948u32], [60000u32,60000u32,60000u32], [4560u32,2703u32,90u32], 10000, 10500, 0, 40000, 878, 998)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10368
+    assert x.soc_hi_wh == 10920
+    assert x.phase_ma[0] == 21601
+    assert x.phase_ma[1] == 6986
+    assert x.phase_ma[2] == 5103
+}
+
+test "physical oracle_27" {
+    let x = physical_slot(2, 3600, true, false, true, true, [844u32,550u32,268u32], [3566u32,853u32,1232u32], [221838u32,240773u32,242904u32], [848u32,779u32,927u32], [5467u32,14846u32,12069u32], [2554u32,2409u32,3780u32], 10000, 10500, 0, 40000, 725, 904)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_28" {
+    let x = physical_slot(1, 1800, true, false, true, true, [66u32,16u32,428u32], [521u32,116u32,931u32], [193008u32,234635u32,254829u32], [835u32,886u32,922u32], [60000u32,60000u32,60000u32], [477u32,3024u32,1079u32], 10000, 10500, 0, 11000, 876, 969)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10446
+    assert x.soc_hi_wh == 10995
+    assert x.phase_ma[0] == 3710
+    assert x.phase_ma[1] == 3582
+    assert x.phase_ma[2] == 5042
+}
+
+test "physical oracle_29" {
+    let x = physical_slot(2, 300, true, false, true, true, [172u32,149u32,90u32], [2387u32,3382u32,2077u32], [225682u32,254954u32,195564u32], [713u32,891u32,966u32], [60000u32,60000u32,60000u32], [3919u32,4626u32,1057u32], 10000, 10500, 0, 40000, 851, 944)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9517
+    assert x.soc_hi_wh == 10065
+    assert x.phase_ma[0] == 18754
+    assert x.phase_ma[1] == 19514
+    assert x.phase_ma[2] == 12052
+}
+
+test "physical oracle_30" {
+    let x = physical_slot(1, 1800, true, false, true, true, [369u32,302u32,76u32], [1837u32,1160u32,999u32], [237198u32,246162u32,242014u32], [734u32,754u32,844u32], [630u32,3165u32,4216u32], [3505u32,636u32,2779u32], 10000, 10500, 9900, 40000, 809, 915)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_31" {
+    let x = physical_slot(2, 900, true, false, true, true, [49u32,87u32,511u32], [3244u32,635u32,2814u32], [235406u32,221505u32,199526u32], [837u32,706u32,736u32], [60000u32,60000u32,60000u32], [3296u32,919u32,2642u32], 10000, 10500, 0, 40000, 709, 837)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9087
+    assert x.soc_hi_wh == 9728
+    assert x.phase_ma[0] == 19761
+    assert x.phase_ma[1] == 4980
+    assert x.phase_ma[2] == 21805
+}
+
+test "physical oracle_32" {
+    let x = physical_slot(1, 3600, true, false, true, true, [3019u32,748u32,1383u32], [3054u32,821u32,1712u32], [186423u32,212232u32,251256u32], [759u32,729u32,893u32], [60000u32,60000u32,60000u32], [3794u32,4201u32,2996u32], 10000, 10500, 0, 40000, 894, 926)
+    assert x.status == 3
+    assert x.soc_lo_wh == 14604
+    assert x.soc_hi_wh == 15269
+    assert x.phase_ma[0] == 25378
+    assert x.phase_ma[1] == 9508
+    assert x.phase_ma[2] == 10627
+}
+
+test "physical oracle_33" {
+    let x = physical_slot(2, 900, true, false, true, true, [507u32,260u32,493u32], [3872u32,3999u32,2002u32], [264028u32,260470u32,185260u32], [769u32,945u32,802u32], [11221u32,10000u32,15343u32], [724u32,3299u32,4086u32], 10000, 10500, 0, 40000, 778, 926)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_34" {
+    let x = physical_slot(1, 300, true, false, true, true, [51u32,55u32,84u32], [2099u32,758u32,2269u32], [198592u32,219241u32,253907u32], [887u32,788u32,942u32], [60000u32,60000u32,60000u32], [3671u32,274u32,4329u32], 10000, 10500, 0, 40000, 787, 840)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10149
+    assert x.soc_hi_wh == 10660
+    assert x.phase_ma[0] == 15587
+    assert x.phase_ma[1] == 4662
+    assert x.phase_ma[2] == 13816
+}
+
+test "physical oracle_35" {
+    let x = physical_slot(2, 1800, true, false, true, true, [115u32,206u32,120u32], [941u32,2824u32,839u32], [197328u32,188099u32,266559u32], [965u32,988u32,747u32], [60000u32,60000u32,60000u32], [3281u32,1324u32,4355u32], 10000, 10500, 9900, 11000, 804, 978)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_36" {
+    let x = physical_slot(1, 300, true, false, true, true, [132u32,92u32,12u32], [2519u32,1226u32,161u32], [255023u32,266910u32,207102u32], [915u32,938u32,804u32], [904u32,13799u32,17754u32], [75u32,2006u32,3797u32], 10000, 10500, 0, 40000, 724, 811)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_37" {
+    let x = physical_slot(2, 3600, true, false, true, true, [2072u32,10u32,137u32], [3214u32,53u32,3664u32], [257915u32,233331u32,211986u32], [727u32,721u32,950u32], [60000u32,60000u32,60000u32], [2538u32,1089u32,3156u32], 10000, 10500, 0, 40000, 744, 890)
+    assert x.status == 3
+    assert x.soc_lo_wh == 7017
+    assert x.soc_hi_wh == 8007
+    assert x.phase_ma[0] == 19679
+    assert x.phase_ma[1] == 1405
+    assert x.phase_ma[2] == 21350
+}
+
+test "physical oracle_38" {
+    let x = physical_slot(1, 900, true, false, true, true, [205u32,260u32,191u32], [2368u32,1375u32,1106u32], [198035u32,189003u32,253190u32], [923u32,721u32,826u32], [60000u32,60000u32,60000u32], [1604u32,3739u32,1366u32], 10000, 10500, 0, 40000, 895, 927)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10587
+    assert x.soc_hi_wh == 11109
+    assert x.phase_ma[0] == 14560
+    assert x.phase_ma[1] == 13830
+    assert x.phase_ma[2] == 6655
+}
+
+test "physical oracle_39" {
+    let x = physical_slot(2, 3600, true, false, true, true, [991u32,32u32,685u32], [3842u32,1177u32,2788u32], [232214u32,193336u32,243445u32], [758u32,916u32,918u32], [7039u32,11250u32,15369u32], [622u32,3405u32,72u32], 10000, 10500, 0, 40000, 804, 900)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_40" {
+    let x = physical_slot(1, 1800, true, false, true, true, [309u32,14u32,28u32], [3533u32,72u32,2279u32], [252601u32,222256u32,229021u32], [735u32,864u32,936u32], [60000u32,60000u32,60000u32], [2569u32,116u32,4211u32], 10000, 10500, 9900, 40000, 826, 981)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10289
+    assert x.soc_hi_wh == 10845
+    assert x.phase_ma[0] == 21599
+    assert x.phase_ma[1] == 491
+    assert x.phase_ma[2] == 14843
+}
+
+test "physical oracle_41" {
+    let x = physical_slot(2, 300, true, false, true, true, [108u32,79u32,91u32], [2103u32,1482u32,2433u32], [248564u32,221981u32,218671u32], [768u32,875u32,974u32], [60000u32,60000u32,60000u32], [59u32,2814u32,3581u32], 10000, 10500, 0, 40000, 818, 965)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9660
+    assert x.soc_hi_wh == 10212
+    assert x.phase_ma[0] == 11076
+    assert x.phase_ma[1] == 10444
+    assert x.phase_ma[2] == 15005
+}
+
+test "physical oracle_42" {
+    let x = physical_slot(1, 1800, true, false, true, true, [395u32,637u32,142u32], [2097u32,1788u32,2891u32], [213225u32,234097u32,196921u32], [829u32,724u32,808u32], [10186u32,5313u32,8044u32], [789u32,1192u32,2631u32], 10000, 10500, 0, 11000, 707, 891)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_43" {
+    let x = physical_slot(2, 900, true, false, true, true, [338u32,652u32,241u32], [3136u32,3871u32,1234u32], [207650u32,186394u32,192443u32], [924u32,870u32,879u32], [60000u32,60000u32,60000u32], [756u32,2843u32,2662u32], 10000, 10500, 0, 40000, 809, 953)
+    assert x.status == 3
+    assert x.soc_lo_wh == 8478
+    assert x.soc_hi_wh == 9209
+    assert x.phase_ma[0] == 17101
+    assert x.phase_ma[1] == 26715
+    assert x.phase_ma[2] == 9957
+}
+
+test "physical oracle_44" {
+    let x = physical_slot(1, 3600, true, false, true, true, [296u32,1132u32,2912u32], [1058u32,1305u32,3396u32], [261124u32,236901u32,222154u32], [807u32,717u32,952u32], [60000u32,60000u32,60000u32], [582u32,3381u32,4280u32], 10000, 10500, 0, 40000, 867, 915)
+    assert x.status == 3
+    assert x.soc_lo_wh == 13762
+    assert x.soc_hi_wh == 14472
+    assert x.phase_ma[0] == 5603
+    assert x.phase_ma[1] == 11064
+    assert x.phase_ma[2] == 20338
+}
+
+test "physical oracle_45" {
+    let x = physical_slot(2, 900, true, false, true, true, [557u32,111u32,497u32], [2260u32,1091u32,2150u32], [205399u32,192730u32,198807u32], [967u32,923u32,870u32], [7801u32,17540u32,4755u32], [504u32,2447u32,2762u32], 10000, 10500, 9900, 40000, 880, 944)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_46" {
+    let x = physical_slot(1, 300, true, false, true, true, [208u32,99u32,39u32], [3511u32,2250u32,3361u32], [244444u32,263908u32,206963u32], [753u32,850u32,871u32], [60000u32,60000u32,60000u32], [4395u32,1534u32,4437u32], 10000, 10500, 0, 40000, 814, 902)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10281
+    assert x.soc_hi_wh == 10813
+    assert x.phase_ma[0] == 23470
+    assert x.phase_ma[1] == 11565
+    assert x.phase_ma[2] == 23082
+}
+
+test "physical oracle_47" {
+    let x = physical_slot(2, 1800, true, false, true, true, [435u32,32u32,1648u32], [1553u32,316u32,3979u32], [241805u32,187677u32,222722u32], [806u32,810u32,869u32], [60000u32,60000u32,60000u32], [2981u32,320u32,3231u32], 10000, 10500, 0, 40000, 797, 962)
+    assert x.status == 3
+    assert x.soc_lo_wh == 7346
+    assert x.soc_hi_wh == 8302
+    assert x.phase_ma[0] == 10950
+    assert x.phase_ma[1] == 2399
+    assert x.phase_ma[2] == 23790
+}
+
+test "physical oracle_48" {
+    let x = physical_slot(1, 300, true, false, true, true, [200u32,239u32,94u32], [3163u32,3230u32,1381u32], [260796u32,264410u32,223584u32], [718u32,887u32,831u32], [4540u32,6795u32,16782u32], [1119u32,1802u32,169u32], 10000, 10500, 0, 40000, 885, 981)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_49" {
+    let x = physical_slot(2, 3600, true, false, true, true, [48u32,2726u32,285u32], [1922u32,3929u32,772u32], [210451u32,190454u32,189829u32], [813u32,951u32,729u32], [60000u32,60000u32,60000u32], [2982u32,1309u32,3464u32], 10000, 10500, 0, 11000, 778, 914)
+    assert x.status == 3
+    assert x.soc_lo_wh == 6068
+    assert x.soc_hi_wh == 7154
+    assert x.phase_ma[0] == 14216
+    assert x.phase_ma[1] == 23002
+    assert x.phase_ma[2] == 9043
+}
+
+test "physical oracle_50" {
+    let x = physical_slot(1, 900, true, false, true, true, [737u32,489u32,151u32], [3412u32,1987u32,1318u32], [183511u32,239747u32,233777u32], [916u32,803u32,979u32], [60000u32,60000u32,60000u32], [4184u32,3543u32,1210u32], 10000, 10500, 9900, 40000, 725, 793)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10998
+    assert x.soc_hi_wh == 11592
+    assert x.phase_ma[0] == 24482
+    assert x.phase_ma[1] == 13865
+    assert x.phase_ma[2] == 6969
+}
+
+test "physical oracle_51" {
+    let x = physical_slot(2, 3600, true, false, true, true, [425u32,2878u32,1318u32], [470u32,3901u32,1592u32], [267911u32,249255u32,221324u32], [825u32,879u32,791u32], [17667u32,8774u32,11981u32], [4282u32,481u32,3756u32], 10000, 10500, 0, 40000, 747, 838)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_52" {
+    let x = physical_slot(1, 1800, true, false, true, true, [268u32,683u32,358u32], [3249u32,2716u32,1899u32], [220333u32,227900u32,186797u32], [759u32,897u32,942u32], [60000u32,60000u32,60000u32], [1525u32,968u32,3167u32], 10000, 10500, 0, 40000, 790, 875)
+    assert x.status == 3
+    assert x.soc_lo_wh == 11034
+    assert x.soc_hi_wh == 11646
+    assert x.phase_ma[0] == 20954
+    assert x.phase_ma[1] == 14254
+    assert x.phase_ma[2] == 13960
+}
+
+test "physical oracle_53" {
+    let x = physical_slot(2, 300, true, false, true, true, [189u32,213u32,74u32], [3899u32,2942u32,1765u32], [246110u32,254587u32,221905u32], [819u32,965u32,844u32], [60000u32,60000u32,60000u32], [4071u32,130u32,385u32], 10000, 10500, 0, 40000, 899, 900)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9470
+    assert x.soc_hi_wh == 9972
+    assert x.phase_ma[0] == 23415
+    assert x.phase_ma[1] == 12106
+    assert x.phase_ma[2] == 9809
+}
+
+test "physical oracle_54" {
+    let x = physical_slot(1, 1800, true, false, true, true, [75u32,208u32,244u32], [565u32,2512u32,1231u32], [197193u32,210017u32,185617u32], [850u32,800u32,739u32], [9726u32,8837u32,2592u32], [3209u32,2364u32,1667u32], 10000, 10500, 0, 40000, 717, 719)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_55" {
+    let x = physical_slot(2, 900, true, false, true, true, [395u32,50u32,177u32], [1876u32,867u32,2694u32], [180187u32,223405u32,223391u32], [844u32,950u32,837u32], [60000u32,60000u32,60000u32], [2280u32,679u32,426u32], 10000, 10500, 9900, 40000, 885, 921)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_56" {
+    let x = physical_slot(1, 3600, true, false, true, true, [687u32,340u32,1860u32], [3030u32,925u32,2392u32], [204554u32,253881u32,267626u32], [711u32,742u32,706u32], [60000u32,60000u32,60000u32], [4858u32,4841u32,60u32], 10000, 10500, 0, 11000, 831, 887)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_57" {
+    let x = physical_slot(2, 900, true, false, true, true, [374u32,316u32,36u32], [1736u32,1575u32,3258u32], [228253u32,209522u32,189148u32], [971u32,702u32,752u32], [6429u32,3416u32,11319u32], [4788u32,1275u32,1502u32], 10000, 10500, 0, 40000, 722, 949)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_58" {
+    let x = physical_slot(1, 300, true, false, true, true, [32u32,190u32,150u32], [1147u32,2334u32,2757u32], [208688u32,197247u32,242524u32], [715u32,892u32,804u32], [60000u32,60000u32,60000u32], [4031u32,3890u32,3241u32], 10000, 10500, 0, 40000, 755, 954)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10280
+    assert x.soc_hi_wh == 10855
+    assert x.phase_ma[0] == 11719
+    assert x.phase_ma[1] == 17156
+    assert x.phase_ma[2] == 17381
+}
+
+test "physical oracle_59" {
+    let x = physical_slot(2, 1800, true, false, true, true, [215u32,9u32,124u32], [469u32,2128u32,847u32], [183754u32,260107u32,226152u32], [905u32,891u32,797u32], [60000u32,60000u32,60000u32], [2937u32,1228u32,19u32], 10000, 10500, 0, 40000, 797, 926)
+    assert x.status == 3
+    assert x.soc_lo_wh == 9563
+    assert x.soc_hi_wh == 10125
+    assert x.phase_ma[0] == 5758
+    assert x.phase_ma[1] == 10411
+    assert x.phase_ma[2] == 4719
+}
+
+test "physical oracle_60" {
+    let x = physical_slot(1, 300, true, false, true, true, [100u32,58u32,324u32], [1311u32,2578u32,3913u32], [180206u32,192401u32,204929u32], [899u32,977u32,776u32], [15952u32,9327u32,18786u32], [523u32,4302u32,1933u32], 10000, 10500, 9900, 40000, 894, 969)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
+
+test "physical oracle_61" {
+    let x = physical_slot(2, 3600, true, false, true, true, [195u32,1398u32,391u32], [3766u32,2045u32,1848u32], [224347u32,241403u32,231616u32], [870u32,775u32,812u32], [60000u32,60000u32,60000u32], [2306u32,809u32,500u32], 10000, 10500, 0, 40000, 852, 964)
+    assert x.status == 3
+    assert x.soc_lo_wh == 7671
+    assert x.soc_hi_wh == 8442
+    assert x.phase_ma[0] == 21601
+    assert x.phase_ma[1] == 11740
+    assert x.phase_ma[2] == 10327
+}
+
+test "physical oracle_62" {
+    let x = physical_slot(1, 900, true, false, true, true, [82u32,486u32,135u32], [1064u32,2599u32,1658u32], [189246u32,250387u32,228869u32], [923u32,804u32,754u32], [60000u32,60000u32,60000u32], [420u32,2539u32,3094u32], 10000, 10500, 0, 40000, 767, 903)
+    assert x.status == 3
+    assert x.soc_lo_wh == 10539
+    assert x.soc_hi_wh == 11135
+    assert x.phase_ma[0] == 6512
+    assert x.phase_ma[1] == 15450
+    assert x.phase_ma[2] == 12702
+}
+
+test "physical oracle_63" {
+    let x = physical_slot(2, 3600, true, false, true, true, [327u32,1380u32,2895u32], [1962u32,3873u32,3596u32], [223607u32,206315u32,215271u32], [929u32,927u32,885u32], [9319u32,2362u32,17905u32], [662u32,1101u32,864u32], 10000, 10500, 0, 11000, 761, 948)
+    assert x.status == 2
+    assert x.soc_lo_wh == 0
+    assert x.soc_hi_wh == 0
+    assert x.phase_ma[0] == 0
+    assert x.phase_ma[1] == 0
+    assert x.phase_ma[2] == 0
+}
