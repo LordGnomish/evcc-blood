@@ -603,3 +603,88 @@ test "fixture negative_price_discharge" {
     assert actual.status == 0
     assert actual.nano_eur == 21
 }
+
+// Common Rattle/Blood comparison: synthetic only.
+
+struct SlotBudget {
+    discretionary_allowed: bool,
+    gross_limit_wh: u32,
+    fixed_load_wh: u32,
+    ev_wh: u32,
+    charge_wh: u32,
+    discharge_wh: u32,
+}
+// Exact projection of Rattle's synthetic slot_budget_allowed, not complete battery safety.
+priv fn slot_budget_allowed(s: SlotBudget) -> bool {
+    if s.fixed_load_wh > s.gross_limit_wh { return false }
+    if !s.discretionary_allowed && (s.ev_wh > 0 || s.charge_wh > 0 || s.discharge_wh > 0) { return false }
+    let remaining = s.gross_limit_wh - s.fixed_load_wh
+    if s.ev_wh > remaining { return false }
+    if s.charge_wh > remaining - s.ev_wh { return false }
+    if s.discharge_wh > 0 && (s.charge_wh > 0 || s.ev_wh > 0) { return false }
+    return true
+}
+
+test "common idle_zero" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 0, fixed_load_wh: 0, ev_wh: 0, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common fixed_at_gross_max" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 4294967295, fixed_load_wh: 4294967295, ev_wh: 0, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common fixed_over_gross" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 1001, ev_wh: 0, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common denial_idle" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: false, gross_limit_wh: 1000, fixed_load_wh: 500, ev_wh: 0, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common denial_ev" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: false, gross_limit_wh: 1000, fixed_load_wh: 500, ev_wh: 1, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common denial_charge" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: false, gross_limit_wh: 1000, fixed_load_wh: 500, ev_wh: 0, charge_wh: 1, discharge_wh: 0 })
+}
+
+test "common denial_discharge" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: false, gross_limit_wh: 1000, fixed_load_wh: 500, ev_wh: 0, charge_wh: 0, discharge_wh: 1 })
+}
+
+test "common ev_at_remainder" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 400, ev_wh: 600, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common ev_over_remainder" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 400, ev_wh: 601, charge_wh: 0, discharge_wh: 0 })
+}
+
+test "common charge_at_remainder" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 400, ev_wh: 200, charge_wh: 400, discharge_wh: 0 })
+}
+
+test "common charge_over_remainder" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 400, ev_wh: 200, charge_wh: 401, discharge_wh: 0 })
+}
+
+test "common discharge_with_charge" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 0, ev_wh: 0, charge_wh: 100, discharge_wh: 50 })
+}
+
+test "common discharge_with_ev" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 0, ev_wh: 100, charge_wh: 0, discharge_wh: 50 })
+}
+
+test "common discharge_alone" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 1000, fixed_load_wh: 0, ev_wh: 0, charge_wh: 0, discharge_wh: 500 })
+}
+
+test "common max_ev_then_charge" {
+    assert !slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 4294967295, fixed_load_wh: 0, ev_wh: 4294967295, charge_wh: 1, discharge_wh: 0 })
+}
+
+test "common discharge_cap_not_in_primitive" {
+    assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 0, fixed_load_wh: 0, ev_wh: 0, charge_wh: 0, discharge_wh: 4294967295 })
+}
