@@ -220,6 +220,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "physical" { return run_physical_shadow() }
     if mode == "sma" { return run_sma_shadow() }
     if mode == "sma-read" { return run_sma_read_shadow() }
+    if mode == "idm" { return run_idm_shadow() }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -7682,4 +7683,35 @@ priv fn run_sma_read_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         std.sys.Stdio.write_out("],\"mode\":\"shadow_only\"}\n")?
         0
     } catch { std.sys.IoError { .. } => 3 }
+}
+
+priv fn run_idm_shadow()->u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(mode)=parse_battery_unsigned(1u64) else {return 2}
+    if mode==1 {
+        let .Some(bits)=parse_battery_unsigned(2u64) else {return 2}
+        let .Some(enc)=parse_battery_unsigned(3u64) else {return 2}
+        let .Some(fresh)=parse_battery_unsigned(4u64) else {return 2}
+        let .Some(identity)=parse_battery_unsigned(5u64) else {return 2}
+        if std.sys.Env.arg(6u64) is .Some(_) {return 2}
+        if enc>1 || fresh>1 || identity>1 {return 2}
+        let p=idm_core.idm_power_bits(bits,enc==1,fresh==1,identity==1)
+        try {
+            std.sys.Stdio.write_out("{\"status\":${p.status},\"lo_w\":${p.lo_w},\"hi_w\":${p.hi_w},\"mode\":\"shadow_only\"}\n")?
+            0
+        } catch {std.sys.IoError {..}=>3}
+    } else if mode==2 {
+        let .Some(order)=parse_battery_unsigned(2u64) else {return 2}
+        let .Some(first)=parse_battery_unsigned(3u64) else {return 2}
+        let .Some(second)=parse_battery_unsigned(4u64) else {return 2}
+        let .Some(enc)=parse_battery_unsigned(5u64) else {return 2}
+        let .Some(fresh)=parse_battery_unsigned(6u64) else {return 2}
+        let .Some(identity)=parse_battery_unsigned(7u64) else {return 2}
+        if std.sys.Env.arg(8u64) is .Some(_) {return 2}
+        if first>65535 || second>65535 || enc>1 || fresh>1 || identity>1 {return 2}
+        let p=idm_core.idm_power_words(order,first.to_u16(),second.to_u16(),enc==1,fresh==1,identity==1)
+        try {
+            std.sys.Stdio.write_out("{\"status\":${p.status},\"lo_w\":${p.lo_w},\"hi_w\":${p.hi_w},\"mode\":\"shadow_only\"}\n")?
+            0
+        } catch {std.sys.IoError {..}=>3}
+    } else {return 2}
 }

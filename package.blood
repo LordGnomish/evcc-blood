@@ -1,1 +1,1 @@
-Package { name: "experiment", src: ".", entry: "experiment.main", caps: [.Env, .Stdio], test_caps: [], deps: [Dep { name: "sma_core", source: .Path { path: "research/sma-core" }, caps: [] }] }
+Package { name: "experiment", src: ".", entry: "experiment.main", caps: [.Env, .Stdio], test_caps: [], deps: [Dep { name: "sma_core", source: .Path { path: "research/sma-core" }, caps: [] }, Dep { name: "idm_core", source: .Path { path: "research/idm-core" }, caps: [] }] }
