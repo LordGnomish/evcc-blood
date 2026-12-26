@@ -216,6 +216,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "tariff" { return run_tariff_shadow() }
     if mode == "goe" { return run_goe_shadow() }
     if mode == "battery" { return run_battery_shadow() }
+    if mode == "joint" { return run_joint_shadow() }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -6517,4 +6518,48 @@ test "mincost oracle_63" {
     assert x.status == 2
     assert x.cost_nano_eur == 0
     assert cost_zero_outputs(x)
+}
+
+// Normalized synthetic common-grid-price planner, no device access.
+priv fn run_joint_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(n) = parse_battery_unsigned(1u64) else { return 2 }
+    let .Some(ev_deadline) = parse_battery_unsigned(2u64) else { return 2 }
+    let .Some(bat_deadline) = parse_battery_unsigned(3u64) else { return 2 }
+    let .Some(ev_goal) = parse_battery_unsigned(4u64) else { return 2 }
+    let .Some(bat_goal) = parse_battery_unsigned(5u64) else { return 2 }
+    let .Some(fresh) = parse_battery_unsigned(6u64) else { return 2 }
+    let .Some(grid) = parse_battery_unsigned(7u64) else { return 2 }
+    let .Some(single_writer) = parse_battery_unsigned(8u64) else { return 2 }
+    let .Some(hold) = parse_battery_unsigned(9u64) else { return 2 }
+    if n > 192 || fresh > 1 || grid > 1 || single_writer > 1 || hold > 1 { return 2 }
+    let site: [u32;192] = [0u32;192]
+    let ev: [u32;192] = [0u32;192]
+    let battery: [u32;192] = [0u32;192]
+    let prices: [i64;192] = [0i64;192]
+    for i in 0..n.to_u64() {
+        let .Some(v0) = parse_battery_unsigned(10u64 + 4u64 * i) else { return 2 }
+        site[i] = v0
+        let .Some(v1) = parse_battery_unsigned(11u64 + 4u64 * i) else { return 2 }
+        ev[i] = v1
+        let .Some(v2) = parse_battery_unsigned(12u64 + 4u64 * i) else { return 2 }
+        battery[i] = v2
+        let .Some(v3) = parse_battery_signed(13u64 + 4u64 * i) else { return 2 }
+        prices[i] = v3
+    }
+    if std.sys.Env.arg(10u64 + 4u64 * n.to_u64()) is .Some(_) { return 2 }
+    let p = joint_mincost(n, ev_deadline, bat_deadline, ev_goal, bat_goal, fresh == 1, grid == 1, single_writer == 1, hold == 1, site, ev, battery, prices)
+    try {
+        std.sys.Stdio.write_out("{\"status\":${p.status},\"cost_nano_eur\":${p.cost_nano_eur},\"ev_wh\":[")?
+        for j in 0..192u64 {
+            if j != 0u64 { std.sys.Stdio.write_out(",")? }
+            std.sys.Stdio.write_out("${p.ev_wh[j]}")?
+        }
+        std.sys.Stdio.write_out("],\"battery_wh\":[")?
+        for j in 0..192u64 {
+            if j != 0u64 { std.sys.Stdio.write_out(",")? }
+            std.sys.Stdio.write_out("${p.battery_wh[j]}")?
+        }
+        std.sys.Stdio.write_out("],\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch { std.sys.IoError { .. } => 3 }
 }
