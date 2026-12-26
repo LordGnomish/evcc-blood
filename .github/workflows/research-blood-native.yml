@@ -93,6 +93,7 @@ jobs:
             python3 scripts/check_goe_shadow_cli.py "$evidence/program" goe | tee "$evidence/goe-cli-tests.txt"
             python3 scripts/check_battery_shadow_cli.py "$evidence/program" battery | tee "$evidence/battery-cli-tests.txt"
             python3 scripts/check_joint_cost_cli.py "$evidence/program" joint | tee "$evidence/joint-cost-cli-tests.txt"
+            python3 scripts/check_physical_cli.py "$evidence/program" physical | tee "$evidence/physical-cli-tests.txt"
             (cd research/modbus-frame-core && "$blood" check && "$blood" lint && "$blood" test --engine native) | tee "$evidence/modbus-frame-core-tests.txt"
             python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(38,38,38,0,0,0),rows' "$evidence/modbus-frame-core-tests.txt"
             (cd research/modbus-loopback && "$blood" pkg lock && "$blood" check && "$blood" lint && "$blood" build --release -o "$evidence/modbus-loopback")
