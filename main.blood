@@ -162,3 +162,444 @@ pub fn main() -> u8 {
     if decision.status == 0 && decision.nano_eur == 5 { return 0 }
     return 1
 }
+
+// Synthetic fixture expansion; not a full cross-language parity claim.
+test "fixture base" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 0
+    assert actual.nano_eur == 5
+}
+
+test "fixture negative_price" {
+    let input = Scenario {
+        price_micro_eur_kwh: -1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 0
+    assert actual.nano_eur == -5
+}
+
+test "fixture price_below_min" {
+    let input = Scenario {
+        price_micro_eur_kwh: -1001,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 1
+    assert actual.nano_eur == 0
+}
+
+test "fixture negative_discharge" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: -1,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 1
+    assert actual.nano_eur == 0
+}
+
+test "fixture initial_below_min" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: -1,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 1
+    assert actual.nano_eur == 0
+}
+
+test "fixture initial_at_max" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 2000,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 0
+    assert actual.nano_eur == 5
+}
+
+test "fixture initial_above_max" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 2001,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 1
+    assert actual.nano_eur == 0
+}
+
+test "fixture charge_limit_above_2000" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 2001,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 2
+    assert actual.nano_eur == 0
+}
+
+test "fixture status1_precedence" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 19,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 1000001,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 1
+    assert actual.nano_eur == 0
+}
+
+test "fixture product_2001_exact" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 2000,
+        discharge_limit_wh: 0,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 0
+    assert actual.nano_eur == 5
+}
+
+test "fixture product_2002_rejected" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 1,
+        discharge_limit_wh: 1000,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 2
+    assert actual.nano_eur == 0
+}
+
+test "fixture initial_below_floor" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 19,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture reserve_below_floor" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 19,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture reserve_above_initial" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 101,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture simultaneous_actions" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 1,
+        action_discharge_wh: 1,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture charge_exceeds_limit" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 4,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture discharge_exceeds_available" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 30,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 20,
+        action_charge_wh: 0,
+        action_discharge_wh: 11,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture gross_exceeds_limit" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 6,
+        site_gross_limit_wh: 5,
+        import_wh: 0,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture import_exceeds_limit" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 2,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture gross_plus_import_exceeds_limit" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 5,
+        action_discharge_wh: 0,
+        site_gross_wh: 6,
+        site_gross_limit_wh: 10,
+        import_wh: 5,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 3
+    assert actual.nano_eur == 0
+}
+
+test "fixture positive_price_discharge" {
+    let input = Scenario {
+        price_micro_eur_kwh: 1,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 0,
+        action_discharge_wh: 3,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 0
+    assert actual.nano_eur == -3
+}
+
+test "fixture negative_price_discharge" {
+    let input = Scenario {
+        price_micro_eur_kwh: -7,
+        initial_wh: 100,
+        floor_wh: 20,
+        reserve_wh: 20,
+        charge_limit_wh: 10,
+        discharge_limit_wh: 10,
+        action_charge_wh: 0,
+        action_discharge_wh: 3,
+        site_gross_wh: 4,
+        site_gross_limit_wh: 10,
+        import_wh: 3,
+        import_limit_wh: 5,
+    }
+    let actual = evaluate(input)
+    assert actual.status == 0
+    assert actual.nano_eur == 21
+}
