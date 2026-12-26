@@ -218,6 +218,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "battery" { return run_battery_shadow() }
     if mode == "joint" { return run_joint_shadow() }
     if mode == "physical" { return run_physical_shadow() }
+    if mode == "sma" { return run_sma_shadow() }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -8470,4 +8471,990 @@ test "sma oracle_63" {
     assert p.negative == false
     assert p.magnitude == 488648191u64
     assert p.scale == 2
+}
+
+// Generic SMA FW representation (document section 3.4.7). Not compatibility.
+@derive(Copy)
+struct SmaFirmware { status:u32,major:u32,minor:u32,build:u32,release_code:u32,known_release:bool }
+priv fn empty_fw(status:u32)->SmaFirmware { return SmaFirmware {status:status,major:0,minor:0,build:0,release_code:0,known_release:false} }
+priv fn sma_firmware(high:u16,low:u16)->SmaFirmware {
+    if high == 65535 && low == 65535 { return empty_fw(1) }
+    let h = high.to_u32()
+    let a = h / 4096
+    let b = (h / 256) % 16
+    let c = (h / 16) % 16
+    let d = h % 16
+    if a > 9 || b > 9 || c > 9 || d > 9 { return empty_fw(0) }
+    let code = low.to_u32() % 256
+    return SmaFirmware {status:2,major:a*10+b,minor:c*10+d,build:low.to_u32()/256,release_code:code,known_release:code<=5}
+}
+
+test "sma firmware fw_1" {
+    let p = sma_firmware(261u16,2564u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_2" {
+    let p = sma_firmware(0u16,0u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == true
+}
+
+test "sma firmware fw_3" {
+    let p = sma_firmware(1u16,1u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 1
+    assert p.build == 0
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware fw_4" {
+    let p = sma_firmware(515u16,17666u16)
+    assert p.status == 2
+    assert p.major == 2
+    assert p.minor == 3
+    assert p.build == 69
+    assert p.release_code == 2
+    assert p.known_release == true
+}
+
+test "sma firmware fw_5" {
+    let p = sma_firmware(39321u16,39171u16)
+    assert p.status == 2
+    assert p.major == 99
+    assert p.minor == 99
+    assert p.build == 153
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware fw_6" {
+    let p = sma_firmware(4660u16,22021u16)
+    assert p.status == 2
+    assert p.major == 12
+    assert p.minor == 34
+    assert p.build == 86
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware fw_7" {
+    let p = sma_firmware(9u16,2304u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 9
+    assert p.build == 9
+    assert p.release_code == 0
+    assert p.known_release == true
+}
+
+test "sma firmware fw_8" {
+    let p = sma_firmware(2304u16,36865u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 0
+    assert p.build == 144
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware fw_9" {
+    let p = sma_firmware(36873u16,2306u16)
+    assert p.status == 2
+    assert p.major == 90
+    assert p.minor == 9
+    assert p.build == 9
+    assert p.release_code == 2
+    assert p.known_release == true
+}
+
+test "sma firmware fw_10" {
+    let p = sma_firmware(2313u16,3u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 9
+    assert p.build == 0
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware fw_11" {
+    let p = sma_firmware(261u16,2566u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 6
+    assert p.known_release == false
+}
+
+test "sma firmware fw_12" {
+    let p = sma_firmware(261u16,2567u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware fw_13" {
+    let p = sma_firmware(261u16,2815u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 255
+    assert p.known_release == false
+}
+
+test "sma firmware fw_14" {
+    let p = sma_firmware(261u16,2688u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 128
+    assert p.known_release == false
+}
+
+test "sma firmware fw_15" {
+    let p = sma_firmware(4294967295u16,nullu16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_16" {
+    let p = sma_firmware(65535u16,65535u16)
+    assert p.status == 1
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_17" {
+    let p = sma_firmware(65535u16,4u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_18" {
+    let p = sma_firmware(0u16,65535u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 255
+    assert p.release_code == 255
+    assert p.known_release == false
+}
+
+test "sma firmware fw_19" {
+    let p = sma_firmware(64005u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_20" {
+    let p = sma_firmware(2565u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_21" {
+    let p = sma_firmware(61445u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_22" {
+    let p = sma_firmware(501u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_23" {
+    let p = sma_firmware(271u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_24" {
+    let p = sma_firmware(421u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_25" {
+    let p = sma_firmware(261u16,43524u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 170
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_26" {
+    let p = sma_firmware(261u16,2820u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 11
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_27" {
+    let p = sma_firmware(261u16,61444u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 240
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_28" {
+    let p = sma_firmware(261u16,2575u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 15
+    assert p.known_release == false
+}
+
+test "sma firmware fw_29" {
+    let p = sma_firmware(43981u16,61190u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_30" {
+    let p = sma_firmware(39321u16,39174u16)
+    assert p.status == 2
+    assert p.major == 99
+    assert p.minor == 99
+    assert p.build == 153
+    assert p.release_code == 6
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_0" {
+    let p = sma_firmware(8553u16,5633u16)
+    assert p.status == 2
+    assert p.major == 21
+    assert p.minor == 69
+    assert p.build == 22
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_1" {
+    let p = sma_firmware(34721u16,27653u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_2" {
+    let p = sma_firmware(25345u16,37383u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 1
+    assert p.build == 146
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_3" {
+    let p = sma_firmware(17261u16,2049u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_4" {
+    let p = sma_firmware(777u16,19975u16)
+    assert p.status == 2
+    assert p.major == 3
+    assert p.minor == 9
+    assert p.build == 78
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_5" {
+    let p = sma_firmware(3881u16,58377u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_6" {
+    let p = sma_firmware(25481u16,18947u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 89
+    assert p.build == 74
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_7" {
+    let p = sma_firmware(52197u16,7u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_8" {
+    let p = sma_firmware(1379u16,34313u16)
+    assert p.status == 2
+    assert p.major == 5
+    assert p.minor == 63
+    assert p.build == 134
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_9" {
+    let p = sma_firmware(34721u16,23561u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_10" {
+    let p = sma_firmware(9603u16,515u16)
+    assert p.status == 2
+    assert p.major == 25
+    assert p.minor == 83
+    assert p.build == 2
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_11" {
+    let p = sma_firmware(17261u16,63493u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_12" {
+    let p = sma_firmware(807u16,48643u16)
+    assert p.status == 2
+    assert p.major == 3
+    assert p.minor == 27
+    assert p.build == 190
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_13" {
+    let p = sma_firmware(3881u16,54279u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_14" {
+    let p = sma_firmware(34181u16,47625u16)
+    assert p.status == 2
+    assert p.major == 85
+    assert p.minor == 85
+    assert p.build == 186
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_15" {
+    let p = sma_firmware(52197u16,61443u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_16" {
+    let p = sma_firmware(34051u16,62985u16)
+    assert p.status == 2
+    assert p.major == 85
+    assert p.minor == 3
+    assert p.build == 246
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_17" {
+    let p = sma_firmware(34721u16,19461u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_18" {
+    let p = sma_firmware(25351u16,29193u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 7
+    assert p.build == 114
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_19" {
+    let p = sma_firmware(17261u16,59393u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_20" {
+    let p = sma_firmware(25989u16,11779u16)
+    assert p.status == 2
+    assert p.major == 65
+    assert p.minor == 85
+    assert p.build == 46
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_21" {
+    let p = sma_firmware(3881u16,50181u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_22" {
+    let p = sma_firmware(2307u16,10753u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 3
+    assert p.build == 42
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_23" {
+    let p = sma_firmware(52197u16,57347u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_24" {
+    let p = sma_firmware(9509u16,26113u16)
+    assert p.status == 2
+    assert p.major == 25
+    assert p.minor == 25
+    assert p.build == 102
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_25" {
+    let p = sma_firmware(34721u16,15365u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_26" {
+    let p = sma_firmware(8547u16,57863u16)
+    assert p.status == 2
+    assert p.major == 21
+    assert p.minor == 63
+    assert p.build == 226
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_27" {
+    let p = sma_firmware(17261u16,55303u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_28" {
+    let p = sma_firmware(17799u16,40457u16)
+    assert p.status == 2
+    assert p.major == 45
+    assert p.minor == 87
+    assert p.build == 158
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_29" {
+    let p = sma_firmware(3881u16,46081u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_30" {
+    let p = sma_firmware(33063u16,39429u16)
+    assert p.status == 2
+    assert p.major == 81
+    assert p.minor == 27
+    assert p.build == 154
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_31" {
+    let p = sma_firmware(52197u16,53255u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_32" {
+    let p = sma_firmware(18693u16,54785u16)
+    assert p.status == 2
+    assert p.major == 49
+    assert p.minor == 5
+    assert p.build == 214
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_33" {
+    let p = sma_firmware(34721u16,11267u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_34" {
+    let p = sma_firmware(2439u16,21001u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 87
+    assert p.build == 82
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_35" {
+    let p = sma_firmware(17261u16,51201u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_36" {
+    let p = sma_firmware(34567u16,3589u16)
+    assert p.status == 2
+    assert p.major == 87
+    assert p.minor == 7
+    assert p.build == 14
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_37" {
+    let p = sma_firmware(3881u16,41993u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_38" {
+    let p = sma_firmware(10529u16,2569u16)
+    assert p.status == 2
+    assert p.major == 29
+    assert p.minor == 21
+    assert p.build == 10
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_39" {
+    let p = sma_firmware(52197u16,49161u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_40" {
+    let p = sma_firmware(355u16,17925u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 63
+    assert p.build == 70
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_41" {
+    let p = sma_firmware(34721u16,7171u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_42" {
+    let p = sma_firmware(10595u16,49671u16)
+    assert p.status == 2
+    assert p.major == 29
+    assert p.minor == 63
+    assert p.build == 194
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_43" {
+    let p = sma_firmware(17261u16,47107u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_44" {
+    let p = sma_firmware(2409u16,32263u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 69
+    assert p.build == 126
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_45" {
+    let p = sma_firmware(3881u16,37893u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_46" {
+    let p = sma_firmware(2439u16,31237u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 87
+    assert p.build == 122
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_47" {
+    let p = sma_firmware(52197u16,45063u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_48" {
+    let p = sma_firmware(1409u16,46599u16)
+    assert p.status == 2
+    assert p.major == 5
+    assert p.minor == 81
+    assert p.build == 182
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_49" {
+    let p = sma_firmware(34721u16,3081u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_50" {
+    let p = sma_firmware(35171u16,12807u16)
+    assert p.status == 2
+    assert p.major == 89
+    assert p.minor == 63
+    assert p.build == 50
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_51" {
+    let p = sma_firmware(17261u16,43017u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_52" {
+    let p = sma_firmware(34697u16,60937u16)
+    assert p.status == 2
+    assert p.major == 87
+    assert p.minor == 89
+    assert p.build == 238
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_53" {
+    let p = sma_firmware(3881u16,33795u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_54" {
+    let p = sma_firmware(17253u16,59913u16)
+    assert p.status == 2
+    assert p.major == 43
+    assert p.minor == 65
+    assert p.build == 234
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_55" {
+    let p = sma_firmware(52197u16,40961u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_56" {
+    let p = sma_firmware(17251u16,9731u16)
+    assert p.status == 2
+    assert p.major == 43
+    assert p.minor == 63
+    assert p.build == 38
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_57" {
+    let p = sma_firmware(34721u16,64513u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_58" {
+    let p = sma_firmware(26921u16,41481u16)
+    assert p.status == 2
+    assert p.major == 69
+    assert p.minor == 29
+    assert p.build == 162
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_59" {
+    let p = sma_firmware(17261u16,38917u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_60" {
+    let p = sma_firmware(1895u16,24069u16)
+    assert p.status == 2
+    assert p.major == 7
+    assert p.minor == 67
+    assert p.build == 94
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_61" {
+    let p = sma_firmware(3881u16,29703u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_62" {
+    let p = sma_firmware(25445u16,23047u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 65
+    assert p.build == 90
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_63" {
+    let p = sma_firmware(52197u16,36865u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+priv fn run_sma_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(mode) = parse_battery_unsigned(1u64) else { return 2 }
+    if mode == 1 {
+        let .Some(kind) = parse_battery_unsigned(2u64) else { return 2 }
+        let .Some(count) = parse_battery_unsigned(3u64) else { return 2 }
+        let .Some(scale) = parse_battery_unsigned(4u64) else { return 2 }
+        let .Some(w0) = parse_battery_unsigned(5u64) else { return 2 }
+        let .Some(w1) = parse_battery_unsigned(6u64) else { return 2 }
+        let .Some(w2) = parse_battery_unsigned(7u64) else { return 2 }
+        let .Some(w3) = parse_battery_unsigned(8u64) else { return 2 }
+        if std.sys.Env.arg(9u64) is .Some(_) { return 2 }
+        if w0>65535 || w1>65535 || w2>65535 || w3>65535 { return 2 }
+        let p=sma_word(kind,count,scale,[w0.to_u16(),w1.to_u16(),w2.to_u16(),w3.to_u16()])
+        try {
+            std.sys.Stdio.write_out("{\"status\":${p.status},\"negative\":${p.negative},\"magnitude_decimal_string\":\"${p.magnitude}\",\"scale\":${p.scale},\"mode\":\"shadow_only\"}\n")?
+            0
+        } catch { std.sys.IoError { .. } => 3 }
+    } else if mode == 2 {
+        let .Some(high)=parse_battery_unsigned(2u64) else { return 2 }
+        let .Some(low)=parse_battery_unsigned(3u64) else { return 2 }
+        if std.sys.Env.arg(4u64) is .Some(_) { return 2 }
+        if high>65535 || low>65535 { return 2 }
+        let p=sma_firmware(high.to_u16(),low.to_u16())
+        try {
+            std.sys.Stdio.write_out("{\"status\":${p.status},\"major\":${p.major},\"minor\":${p.minor},\"build\":${p.build},\"release_code\":${p.release_code},\"known_release\":${p.known_release},\"mode\":\"shadow_only\"}\n")?
+            0
+        } catch { std.sys.IoError { .. } => 3 }
+    } else { return 2 }
 }
