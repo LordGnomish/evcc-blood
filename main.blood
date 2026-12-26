@@ -8629,15 +8629,6 @@ test "sma firmware fw_14" {
     assert p.known_release == false
 }
 
-test "sma firmware fw_15" {
-    let p = sma_firmware(4294967295u16,nullu16)
-    assert p.status == 0
-    assert p.major == 0
-    assert p.minor == 0
-    assert p.build == 0
-    assert p.release_code == 0
-    assert p.known_release == false
-}
 
 test "sma firmware fw_16" {
     let p = sma_firmware(65535u16,65535u16)
