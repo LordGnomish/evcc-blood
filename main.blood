@@ -688,3 +688,105 @@ test "common max_ev_then_charge" {
 test "common discharge_cap_not_in_primitive" {
     assert slot_budget_allowed(SlotBudget { discretionary_allowed: true, gross_limit_wh: 0, fixed_load_wh: 0, ev_wh: 0, charge_wh: 0, discharge_wh: 4294967295 })
 }
+
+// PV-only synthetic next-slot proposal. Same input/expected fixtures as Rattle.
+// No hardware command, implicit grid import, or battery discharge.
+struct NextSlotInput {
+    telemetry_fresh: bool,
+    grid_connected: bool,
+    owner_hold: bool,
+    gross_limit_wh: u32,
+    fixed_load_wh: u32,
+    pv_surplus_wh: u32,
+    vehicle_request_wh: u32,
+    wallbox_limit_wh: u32,
+}
+priv fn proposed_next_slot_charge_wh(s: NextSlotInput) -> u32 {
+    if !s.telemetry_fresh || !s.grid_connected || s.owner_hold || s.fixed_load_wh > s.gross_limit_wh { return 0 }
+    let remaining = s.gross_limit_wh - s.fixed_load_wh
+    let request_cap = s.vehicle_request_wh
+    let cap1 = minimum_u32(request_cap, s.wallbox_limit_wh)
+    let cap2 = minimum_u32(cap1, s.pv_surplus_wh)
+    return minimum_u32(cap2, remaining)
+}
+
+priv fn minimum_u32(a: u32, b: u32) -> u32 {
+    if a < b { return a }
+    return b
+}
+
+test "next_slot stale" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: false, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot off_grid" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: false, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot hold" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: true, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot fixed_over" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 1001, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot fixed_at" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 1000, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot one_below" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 999, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 1
+}
+
+test "next_slot request_binds" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 100, wallbox_limit_wh: 300 }) == 100
+}
+
+test "next_slot wallbox_binds" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 150 }) == 150
+}
+
+test "next_slot pv_binds" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 120, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 120
+}
+
+test "next_slot gross_binds" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 900, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 100
+}
+
+test "next_slot pv_gross_tie" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 700, pv_surplus_wh: 300, vehicle_request_wh: 400, wallbox_limit_wh: 350 }) == 300
+}
+
+test "next_slot equal_limits" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 0, pv_surplus_wh: 250, vehicle_request_wh: 250, wallbox_limit_wh: 250 }) == 250
+}
+
+test "next_slot zero_request" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 0, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot zero_wallbox" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 0 }) == 0
+}
+
+test "next_slot zero_pv" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 1000, fixed_load_wh: 200, pv_surplus_wh: 0, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot zero_gross" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 0, fixed_load_wh: 0, pv_surplus_wh: 500, vehicle_request_wh: 400, wallbox_limit_wh: 300 }) == 0
+}
+
+test "next_slot all_denials" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: false, grid_connected: false, owner_hold: true, gross_limit_wh: 100, fixed_load_wh: 200, pv_surplus_wh: 0, vehicle_request_wh: 0, wallbox_limit_wh: 0 }) == 0
+}
+
+test "next_slot max_underflow_guard" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 0, fixed_load_wh: 4294967295, pv_surplus_wh: 4294967295, vehicle_request_wh: 4294967295, wallbox_limit_wh: 4294967295 }) == 0
+}
+
+test "next_slot max_values" {
+    assert proposed_next_slot_charge_wh(NextSlotInput { telemetry_fresh: true, grid_connected: true, owner_hold: false, gross_limit_wh: 4294967295, fixed_load_wh: 0, pv_surplus_wh: 4294967295, vehicle_request_wh: 4294967295, wallbox_limit_wh: 4294967295 }) == 4294967295
+}
