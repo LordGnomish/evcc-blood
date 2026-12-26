@@ -1,1 +1,1 @@
-Package { name: "loopback_fixture", src: ".", entry: "loopback_fixture.main", caps: [.Env, .Stdio, .Net], test_caps: [], deps: [Dep { name: "modbus_frame", source: .Path { path: "../modbus-frame-core" }, caps: [] }] }
+Package { name: "loopback_fixture", src: ".", entry: "loopback_fixture.main", caps: [.Env, .Stdio, .Net, .Clock], test_caps: [], deps: [Dep { name: "modbus_frame", source: .Path { path: "../modbus-frame-core" }, caps: [] }, Dep { name: "sma_core", source: .Path { path: "../sma-core" }, caps: [] }] }
