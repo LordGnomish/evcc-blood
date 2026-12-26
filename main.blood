@@ -1155,3 +1155,161 @@ test "horizon max_negative_cost" {
     assert p.cost_nano_eur == -192000000000000
     for i in 0..192u64 { assert p.allocation[i] == expected[i] }
 }
+
+// Experimental normalized go-e telemetry quality, read-only; shared synthetic fixtures.
+// See fixtures/goe-quality-v1.json and OEM input register table. No transport/device access.
+priv fn goe_quality(identity: bool, profile: bool, frame: bool, fresh: bool, health: bool, state: u32, cable: u32, allow: u32, flags: u32, l1: u32, l2: u32, l3: u32, power: u32, limit: u32, power_cap: u32) -> u32 {
+    if !identity || !profile || !frame || !fresh || !health { return 0 }
+    if state < 1 || state > 4 || allow > 1 || flags > 63 { return 0 }
+    if cable != 0 && (cable < 13 || cable > 32) { return 0 }
+    if limit < 6 || limit > 32 || power_cap == 0 || power_cap > 2200000 { return 0 }
+    if power > power_cap { return 0 }
+    let before = flags / 8
+    let after = flags % 8
+    if (after & before) != after { return 0 }
+    if (after & 1) == 0 && l1 != 0 { return 0 }
+    if (after & 2) == 0 && l2 != 0 { return 0 }
+    if (after & 4) == 0 && l3 != 0 { return 0 }
+    let zero_current = l1 == 0 && l2 == 0 && l3 == 0
+    if power != 0 && zero_current { return 0 }
+    if state == 1 && (!zero_current || power != 0) { return 0 }
+    if cable == 0 && (state != 1 || !zero_current || power != 0) { return 0 }
+    if cable != 0 {
+        let cable_bound = cable * 10
+        let site_bound = limit * 10
+        if l1 > cable_bound || l2 > cable_bound || l3 > cable_bound || l1 > site_bound || l2 > site_bound || l3 > site_bound { return 0 }
+    }
+    return state
+}
+
+test "goe charging_three_phases" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 2
+}
+
+test "goe no_car" {
+    assert goe_quality(true, true, true, true, true, 1, 0, 0, 56, 0, 0, 0, 0, 16, 2200000) == 1
+}
+
+test "goe waiting" {
+    assert goe_quality(true, true, true, true, true, 3, 16, 0, 56, 0, 0, 0, 0, 16, 2200000) == 3
+}
+
+test "goe finished" {
+    assert goe_quality(true, true, true, true, true, 4, 16, 0, 56, 0, 0, 0, 0, 16, 2200000) == 4
+}
+
+test "goe allow_zero_transitional" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 0, 63, 160, 160, 160, 1104000, 16, 2200000) == 2
+}
+
+test "goe two_phases" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 59, 160, 160, 0, 736000, 16, 2200000) == 2
+}
+
+test "goe one_phase" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 57, 160, 0, 0, 368000, 16, 2200000) == 2
+}
+
+test "goe charging_zero_draw_transition" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 56, 0, 0, 0, 0, 16, 2200000) == 2
+}
+
+test "goe cable_limit_boundary" {
+    assert goe_quality(true, true, true, true, true, 2, 13, 1, 63, 130, 130, 130, 897000, 32, 2200000) == 2
+}
+
+test "goe cable_limit_exceeded" {
+    assert goe_quality(true, true, true, true, true, 2, 13, 1, 63, 131, 130, 130, 897000, 32, 2200000) == 0
+}
+
+test "goe site_limit_exceeded" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 161, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe approved_power_boundary" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 2200000, 16, 2200000) == 2
+}
+
+test "goe approved_power_exceeded" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 2200001, 16, 2200000) == 0
+}
+
+test "goe unknown_state" {
+    assert goe_quality(true, true, true, true, true, 0, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe out_of_range_state" {
+    assert goe_quality(true, true, true, true, true, 5, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe inactive_phase_draw" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 59, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe after_without_before" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 7, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe reserved_phase_bits" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 64, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe invalid_allow" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 2, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe no_cable_draw" {
+    assert goe_quality(true, true, true, true, true, 2, 0, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe no_cable_connected_even_zero" {
+    assert goe_quality(true, true, true, true, true, 2, 0, 1, 63, 0, 0, 0, 0, 16, 2200000) == 0
+}
+
+test "goe no_car_draw" {
+    assert goe_quality(true, true, true, true, true, 1, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe power_without_current" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 0, 0, 0, 1, 16, 2200000) == 0
+}
+
+test "goe invalid_cable" {
+    assert goe_quality(true, true, true, true, true, 2, 12, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe site_limit_low" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 5, 2200000) == 0
+}
+
+test "goe site_limit_high" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 33, 2200000) == 0
+}
+
+test "goe power_cap_zero" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 0) == 0
+}
+
+test "goe power_cap_high" {
+    assert goe_quality(true, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200001) == 0
+}
+
+test "goe identity_missing" {
+    assert goe_quality(false, true, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe profile_missing" {
+    assert goe_quality(true, false, true, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe frame_missing" {
+    assert goe_quality(true, true, false, true, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe stale" {
+    assert goe_quality(true, true, true, false, true, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+test "goe health_unverified" {
+    assert goe_quality(true, true, true, true, false, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
