@@ -1,6 +1,7 @@
 namespace experiment
 // Supported slice: signed price [-1000,1000] micro-EUR/kWh; Wh values/actions [0,2000].
 // Limits are [0,1000000]; domain guard precedes multiplication. price*Wh is signed nano-EUR, no division.
+@derive(Copy)
 struct Scenario {
     price_micro_eur_kwh: i64,
     initial_wh: i64,
@@ -15,6 +16,7 @@ struct Scenario {
     import_wh: i64,
     import_limit_wh: i64
 }
+@derive(Copy)
 struct Decision {
     status: u8,
     nano_eur: i64
@@ -79,21 +81,21 @@ priv fn base() -> Scenario {
     }
 }
 test "exact one nano difference" {
-    let mut a = base()
-    let mut b = base()
+    let a = base()
+    let b = base()
     a.action_charge_wh = 1
     b.action_charge_wh = 2
     assert evaluate(b).nano_eur - evaluate(a).nano_eur == 1
 }
 test "signed negative price" {
-    let mut s = base()
+    let s = base()
     s.price_micro_eur_kwh = -7
     s.action_charge_wh = 3
     assert evaluate(s).status == 0
     assert evaluate(s).nano_eur == -21
 }
 test "huge limits reject with zero actions" {
-    let mut s = base()
+    let s = base()
     s.charge_limit_wh = 1000000
     s.discharge_limit_wh = 1000000
     s.action_charge_wh = 0
@@ -101,58 +103,62 @@ test "huge limits reject with zero actions" {
     assert evaluate(s).status == 2
 }
 test "nominal 600x600 is non-admitted" {
-    let mut s = base()
+    let s = base()
     s.charge_limit_wh = 600
     s.discharge_limit_wh = 600
     assert evaluate(s).status == 2
 }
 test "valid bounded 10x10 domain" {
-    let mut s = base()
+    let s = base()
     s.charge_limit_wh = 10
     s.discharge_limit_wh = 10
     assert evaluate(s).status == 0
 }
 test "invalid reserve" {
-    let mut s = base()
+    let s = base()
     s.reserve_wh = 101
     assert evaluate(s).status == 3
 }
 test "initial floor required" {
-    let mut s = base()
+    let s = base()
     s.initial_wh = 19
     assert evaluate(s).status == 3
 }
 test "no simultaneous charge and discharge" {
-    let mut s = base()
+    let s = base()
     s.action_charge_wh = 1
     s.action_discharge_wh = 1
     assert evaluate(s).status == 3
 }
 test "no export below reserve" {
-    let mut s = base()
+    let s = base()
     s.action_charge_wh = 0
     s.action_discharge_wh = 81
     s.discharge_limit_wh = 100
     assert evaluate(s).status == 3
 }
 test "gross site plus import cap" {
-    let mut s = base()
+    let s = base()
     s.site_gross_wh = 8
     assert evaluate(s).status == 3
 }
 test "import cap" {
-    let mut s = base()
+    let s = base()
     s.import_wh = 6
     assert evaluate(s).status == 3
 }
 test "price outside supported slice" {
-    let mut s = base()
+    let s = base()
     s.price_micro_eur_kwh = 1001
     assert evaluate(s).status == 1
 }
 test "negative action is invalid" {
-    let mut s = base()
+    let s = base()
     s.action_charge_wh = -1
     assert evaluate(s).status == 1
 }
-pub fn main() -> u8 { return 0 }
+pub fn main() -> u8 {
+    let decision = evaluate(base())
+    if decision.status == 0 && decision.nano_eur == 5 { return 0 }
+    return 1
+}
