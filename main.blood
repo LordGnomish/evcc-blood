@@ -170,7 +170,50 @@ priv fn parse_shadow_arg(index: u64) -> Option<u32> needs { std.sys.Env } {
         std.Overflow { .. } => .None,
     }
 }
+priv fn parse_tariff_i64(index: u64) -> Option<i64> needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.arg(index) else { return .None }
+    if raw.len() == 0u64 || raw.len() > 20u64 { return .None }
+    try { .Some(std.text.parse_i64(raw)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+priv fn run_tariff_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(n) = parse_shadow_arg(1u64) else { return 2 }
+    let .Some(interval_min) = parse_shadow_arg(2u64) else { return 2 }
+    let .Some(deadline) = parse_shadow_arg(3u64) else { return 2 }
+    let .Some(goal) = parse_shadow_arg(4u64) else { return 2 }
+    let .Some(fresh) = parse_shadow_arg(5u64) else { return 2 }
+    let .Some(grid) = parse_shadow_arg(6u64) else { return 2 }
+    let .Some(hold) = parse_shadow_arg(7u64) else { return 2 }
+    if n > 192 || fresh > 1 || grid > 1 || hold > 1 { return 2 }
+    let caps: [u32; 192] = [0u32; 192]
+    let prices: [i64; 192] = [0i64; 192]
+    for i in 0..n.to_u64() {
+        let .Some(cap) = parse_shadow_arg(8u64 + 2u64 * i) else { return 2 }
+        let .Some(price) = parse_tariff_i64(9u64 + 2u64 * i) else { return 2 }
+        caps[i] = cap
+        prices[i] = price
+    }
+    if std.sys.Env.arg(8u64 + 2u64 * n.to_u64()) is .Some(_) { return 2 }
+    let p = tariff_plan(n, interval_min, deadline, goal, fresh == 1, grid == 1, hold == 1, caps, prices)
+    try {
+        std.sys.Stdio.write_out("{\"status\":${p.status},\"shortfall_wh\":${p.shortfall_wh},\"cost_nano_eur\":${p.cost_nano_eur},\"allocation\":[")?
+        for j in 0..192u64 {
+            if j != 0u64 { std.sys.Stdio.write_out(",")? }
+            std.sys.Stdio.write_out("${p.allocation[j]}")?
+        }
+        std.sys.Stdio.write_out("],\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 3,
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(mode) = std.sys.Env.arg(0u64) else { return 2 }
+    if mode == "tariff" { return run_tariff_shadow() }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
