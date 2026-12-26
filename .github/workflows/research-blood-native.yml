@@ -91,7 +91,9 @@ jobs:
             python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
             python3 scripts/check_tariff_shadow_cli.py "$evidence/program" tariff | tee "$evidence/tariff-cli-tests.txt"
             python3 scripts/check_goe_shadow_cli.py "$evidence/program" goe | tee "$evidence/goe-cli-tests.txt"
-            python3 scripts/check_modbus_loopback.py "$evidence/program" modbus-loopback | tee "$evidence/modbus-loopback-tests.txt"
+            (cd research/modbus-loopback && "$blood" check && "$blood" lint && "$blood" build --release -o "$evidence/modbus-loopback")
+            sha256sum "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback.sha256"
+            python3 scripts/check_modbus_loopback.py "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()

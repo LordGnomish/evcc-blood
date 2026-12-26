@@ -1,0 +1,1 @@
+Package { name: "loopback_fixture", src: ".", entry: "loopback_fixture.main", caps: [.Env, .Stdio, .Net], test_caps: [], toolchain: "0.0.23" }
