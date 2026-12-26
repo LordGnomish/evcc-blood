@@ -90,6 +90,7 @@ jobs:
           else
             python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
             python3 scripts/check_tariff_shadow_cli.py "$evidence/program" tariff | tee "$evidence/tariff-cli-tests.txt"
+            python3 scripts/check_goe_shadow_cli.py "$evidence/program" goe | tee "$evidence/goe-cli-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()

@@ -214,6 +214,7 @@ priv fn run_tariff_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let .Some(mode) = std.sys.Env.arg(0u64) else { return 2 }
     if mode == "tariff" { return run_tariff_shadow() }
+    if mode == "goe" { return run_goe_shadow() }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -1312,4 +1313,36 @@ test "goe stale" {
 
 test "goe health_unverified" {
     assert goe_quality(true, true, true, true, false, 2, 16, 1, 63, 160, 160, 160, 1104000, 16, 2200000) == 0
+}
+
+priv fn parse_goe_arg(index: u64) -> Option<u32> needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.arg(index) else { return .None }
+    let .Some(n) = parse_shadow_arg(index) else { return .None }
+    if raw != "${n}" { return .None }
+    .Some(n)
+}
+priv fn run_goe_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(v0) = parse_goe_arg(1u64) else { return 2 }
+    let .Some(v1) = parse_goe_arg(2u64) else { return 2 }
+    let .Some(v2) = parse_goe_arg(3u64) else { return 2 }
+    let .Some(v3) = parse_goe_arg(4u64) else { return 2 }
+    let .Some(v4) = parse_goe_arg(5u64) else { return 2 }
+    let .Some(v5) = parse_goe_arg(6u64) else { return 2 }
+    let .Some(v6) = parse_goe_arg(7u64) else { return 2 }
+    let .Some(v7) = parse_goe_arg(8u64) else { return 2 }
+    let .Some(v8) = parse_goe_arg(9u64) else { return 2 }
+    let .Some(v9) = parse_goe_arg(10u64) else { return 2 }
+    let .Some(v10) = parse_goe_arg(11u64) else { return 2 }
+    let .Some(v11) = parse_goe_arg(12u64) else { return 2 }
+    let .Some(v12) = parse_goe_arg(13u64) else { return 2 }
+    let .Some(v13) = parse_goe_arg(14u64) else { return 2 }
+    let .Some(v14) = parse_goe_arg(15u64) else { return 2 }
+    if std.sys.Env.arg(16u64) is .Some(_) { return 2 }
+    if v0 > 1 || v1 > 1 || v2 > 1 || v3 > 1 || v4 > 1 { return 2 }
+    let class = goe_quality(v0 == 1, v1 == 1, v2 == 1, v3 == 1, v4 == 1, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14)
+    let valid = class != 0
+    try {
+        std.sys.Stdio.write_out("{\"class\":${class},\"valid\":${valid},\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch { std.sys.IoError { .. } => 3 }
 }
