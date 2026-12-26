@@ -3217,7 +3217,10 @@ priv fn joint_allocate(n: u32, ev_deadline: u32, bat_deadline: u32, ev_goal: u32
 
 priv fn arrays_equal(a:[u32;192], b:[u32;192])->bool {
     let i=0u64
-    while i<192u64 { if a[i]!=b[i] { return false } i=i+1u64 }
+    while i<192u64 {
+        if a[i]!=b[i] { return false }
+        i=i+1u64
+    }
     return true
 }
 
