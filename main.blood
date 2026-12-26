@@ -7616,3 +7616,858 @@ priv fn run_physical_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         0
     } catch { std.sys.IoError { .. } => 3 }
 }
+
+// SMA ennexOS generic word representation, vendor sections 3.4.3/5/6.
+// No exact model-specific registers or enum interpretation.
+@derive(Copy)
+struct SmaWord { status:u32, negative:bool, magnitude:u64, scale:u32 }
+priv fn empty_sma(status:u32)->SmaWord {
+    return SmaWord {status:status,negative:false,magnitude:0,scale:0}
+}
+priv fn sma_word(kind:u32,count:u32,scale:u32,words:[u16;4])->SmaWord {
+    let width:u32 = if kind == 1 || kind == 3 { 1 } else if kind == 2 || kind == 4 || kind == 5 { 2 } else if kind == 6 { 4 } else { 0 }
+    if width == 0 || count != width || scale > 4 || (kind == 5 && scale != 0) { return empty_sma(0) }
+    let raw:u64=0
+    let i:u64=0
+    while i < 4 {
+        if i >= count.to_u64() {
+            if words[i] != 0 { return empty_sma(0) }
+        } else {
+            // At most four 16-bit words: maximum exact value fits u64.
+            raw=raw*65536u64+words[i].to_u64()
+        }
+        i=i+1
+    }
+    if (kind == 1 && raw == 32768) || (kind == 2 && raw == 2147483648) || (kind == 3 && raw == 65535) || ((kind == 4 || kind == 5) && raw == 4294967295) || (kind == 5 && raw == 16777213) || (kind == 6 && raw == 18446744073709551615u64) { return empty_sma(1) }
+    if kind == 1 && raw > 32768 {
+        return SmaWord {status:2,negative:true,magnitude:65536u64-raw,scale:scale}
+    }
+    if kind == 2 && raw > 2147483648 {
+        return SmaWord {status:2,negative:true,magnitude:4294967296u64-raw,scale:scale}
+    }
+    return SmaWord {status:2,negative:false,magnitude:raw,scale:scale}
+}
+
+test "sma s16_zero_scale2" {
+    let p = sma_word(1,1,2,[0u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 2
+}
+
+test "sma s16_pos_max_7fff" {
+    let p = sma_word(1,1,0,[32767u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 32767u64
+    assert p.scale == 0
+}
+
+test "sma s16_min_non_nan_8001" {
+    let p = sma_word(1,1,0,[32769u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 32767u64
+    assert p.scale == 0
+}
+
+test "sma s16_nan_8000" {
+    let p = sma_word(1,1,0,[32768u16,0u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma s16_neg_one_ffff_scale1" {
+    let p = sma_word(1,1,1,[65535u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1u64
+    assert p.scale == 1
+}
+
+test "sma s16_endian_1234" {
+    let p = sma_word(1,1,0,[4660u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4660u64
+    assert p.scale == 0
+}
+
+test "sma s16_endian_3412" {
+    let p = sma_word(1,1,0,[13330u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 13330u64
+    assert p.scale == 0
+}
+
+test "sma s32_max_7fffffff" {
+    let p = sma_word(2,2,0,[32767u16,65535u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2147483647u64
+    assert p.scale == 0
+}
+
+test "sma s32_min_non_nan_80000001" {
+    let p = sma_word(2,2,0,[32768u16,1u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 2147483647u64
+    assert p.scale == 0
+}
+
+test "sma s32_nan_80000000" {
+    let p = sma_word(2,2,0,[32768u16,0u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma s32_neg_one_ffffffff" {
+    let p = sma_word(2,2,0,[65535u16,65535u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1u64
+    assert p.scale == 0
+}
+
+test "sma s32_msw_first_00010002" {
+    let p = sma_word(2,2,0,[1u16,2u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 65538u64
+    assert p.scale == 0
+}
+
+test "sma s32_word_reversed_00020001" {
+    let p = sma_word(2,2,0,[2u16,1u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 131073u64
+    assert p.scale == 0
+}
+
+test "sma u16_zero" {
+    let p = sma_word(3,1,0,[0u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u16_max_non_nan_fffe_scale3" {
+    let p = sma_word(3,1,3,[65534u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 65534u64
+    assert p.scale == 3
+}
+
+test "sma u16_nan_ffff" {
+    let p = sma_word(3,1,0,[65535u16,0u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u16_same_bits_as_s16_nan_8000" {
+    let p = sma_word(3,1,4,[32768u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 32768u64
+    assert p.scale == 4
+}
+
+test "sma u32_max_non_nan_fffffffe" {
+    let p = sma_word(4,2,0,[65535u16,65534u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4294967294u64
+    assert p.scale == 0
+}
+
+test "sma u32_nan_ffffffff" {
+    let p = sma_word(4,2,0,[65535u16,65535u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u32_same_bits_as_s32_nan_80000000" {
+    let p = sma_word(4,2,2,[32768u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2147483648u64
+    assert p.scale == 2
+}
+
+test "sma tag_nan_00fffffd" {
+    let p = sma_word(5,2,0,[255u16,65533u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma tag_all_ones_missing" {
+    let p = sma_word(5,2,0,[65535u16,65535u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma tag_adjacent_above_sentinel_valid_00fffffe" {
+    let p = sma_word(5,2,0,[255u16,65534u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16777214u64
+    assert p.scale == 0
+}
+
+test "sma tag_sentinel_bits_valid_in_u32" {
+    let p = sma_word(4,2,0,[255u16,65533u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16777213u64
+    assert p.scale == 0
+}
+
+test "sma u64_zero" {
+    let p = sma_word(6,4,0,[0u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u64_nan_all_ones" {
+    let p = sma_word(6,4,0,[65535u16,65535u16,65535u16,65535u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u64_max_non_nan_scale4" {
+    let p = sma_word(6,4,4,[65535u16,65535u16,65535u16,65534u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 18446744073709551614u64
+    assert p.scale == 4
+}
+
+test "sma u64_above_signed_max_8000000000000000" {
+    let p = sma_word(6,4,0,[32768u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 9223372036854775808u64
+    assert p.scale == 0
+}
+
+test "sma u64_word_order_0001000200030004" {
+    let p = sma_word(6,4,1,[1u16,2u16,3u16,4u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 281483566841860u64
+    assert p.scale == 1
+}
+
+test "sma invalid_s32_count_too_small_with_zero_tail" {
+    let p = sma_word(2,1,0,[1u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_u16_count_too_large_with_zero_tail" {
+    let p = sma_word(3,2,0,[7u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_s16_nonzero_tail_word2" {
+    let p = sma_word(1,1,0,[7u16,0u16,1u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_u32_nonzero_tail_word3" {
+    let p = sma_word(4,2,1,[7u16,8u16,0u16,9u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_scale_above_4" {
+    let p = sma_word(1,1,5,[7u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_tag_nonzero_scale" {
+    let p = sma_word(5,2,1,[0u16,42u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_unknown_type_7" {
+    let p = sma_word(7,1,0,[1u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_u64_count3_with_zero_tail" {
+    let p = sma_word(6,3,0,[1u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma s32_twos_complement_minus2_scale4" {
+    let p = sma_word(2,2,4,[65535u16,65534u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 2u64
+    assert p.scale == 4
+}
+
+test "sma tag_adjacent_below_sentinel_valid_00fffffc" {
+    let p = sma_word(5,2,0,[255u16,65532u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16777212u64
+    assert p.scale == 0
+}
+
+test "sma oracle_00" {
+    let p = sma_word(1,1,3,[63573u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1963u64
+    assert p.scale == 3
+}
+
+test "sma oracle_01" {
+    let p = sma_word(2,2,2,[42319u16,53858u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1521495454u64
+    assert p.scale == 2
+}
+
+test "sma oracle_02" {
+    let p = sma_word(3,1,1,[17380u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 17380u64
+    assert p.scale == 1
+}
+
+test "sma oracle_03" {
+    let p = sma_word(4,2,1,[60086u16,25245u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3937821341u64
+    assert p.scale == 1
+}
+
+test "sma oracle_04" {
+    let p = sma_word(5,2,0,[44759u16,32330u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2933358154u64
+    assert p.scale == 0
+}
+
+test "sma oracle_05" {
+    let p = sma_word(6,4,4,[55585u16,8204u16,23547u16,41246u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15645821817916727582u64
+    assert p.scale == 4
+}
+
+test "sma oracle_06" {
+    let p = sma_word(1,1,0,[19968u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 19968u64
+    assert p.scale == 0
+}
+
+test "sma oracle_07" {
+    let p = sma_word(2,2,2,[42802u16,23785u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1489871639u64
+    assert p.scale == 2
+}
+
+test "sma oracle_08" {
+    let p = sma_word(3,1,0,[15107u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15107u64
+    assert p.scale == 0
+}
+
+test "sma oracle_09" {
+    let p = sma_word(4,2,1,[12845u16,28072u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 841837992u64
+    assert p.scale == 1
+}
+
+test "sma oracle_10" {
+    let p = sma_word(5,2,0,[60698u16,22961u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3977927089u64
+    assert p.scale == 0
+}
+
+test "sma oracle_11" {
+    let p = sma_word(6,4,1,[1884u16,64267u16,5358u16,55157u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 530574881137284981u64
+    assert p.scale == 1
+}
+
+test "sma oracle_12" {
+    let p = sma_word(1,1,1,[29039u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 29039u64
+    assert p.scale == 1
+}
+
+test "sma oracle_13" {
+    let p = sma_word(2,2,0,[61305u16,21124u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 277261692u64
+    assert p.scale == 0
+}
+
+test "sma oracle_14" {
+    let p = sma_word(3,1,4,[4694u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4694u64
+    assert p.scale == 4
+}
+
+test "sma oracle_15" {
+    let p = sma_word(4,2,0,[11256u16,65271u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 737738487u64
+    assert p.scale == 0
+}
+
+test "sma oracle_16" {
+    let p = sma_word(5,2,0,[15937u16,684u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1044447916u64
+    assert p.scale == 0
+}
+
+test "sma oracle_17" {
+    let p = sma_word(6,4,1,[40475u16,48318u16,15621u16,2720u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 11392907207617350304u64
+    assert p.scale == 1
+}
+
+test "sma oracle_18" {
+    let p = sma_word(1,1,4,[44242u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 21294u64
+    assert p.scale == 4
+}
+
+test "sma oracle_19" {
+    let p = sma_word(2,2,3,[47060u16,49443u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1210793693u64
+    assert p.scale == 3
+}
+
+test "sma oracle_20" {
+    let p = sma_word(3,1,1,[15693u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15693u64
+    assert p.scale == 1
+}
+
+test "sma oracle_21" {
+    let p = sma_word(4,2,3,[19719u16,42682u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1292347066u64
+    assert p.scale == 3
+}
+
+test "sma oracle_22" {
+    let p = sma_word(5,2,0,[4604u16,17707u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 301745451u64
+    assert p.scale == 0
+}
+
+test "sma oracle_23" {
+    let p = sma_word(6,4,4,[39054u16,18069u16,59120u16,19855u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 10992801350096539023u64
+    assert p.scale == 4
+}
+
+test "sma oracle_24" {
+    let p = sma_word(1,1,4,[49305u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 16231u64
+    assert p.scale == 4
+}
+
+test "sma oracle_25" {
+    let p = sma_word(2,2,2,[18995u16,2550u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1244858870u64
+    assert p.scale == 2
+}
+
+test "sma oracle_26" {
+    let p = sma_word(3,1,3,[9368u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 9368u64
+    assert p.scale == 3
+}
+
+test "sma oracle_27" {
+    let p = sma_word(4,2,1,[61834u16,13153u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4052366177u64
+    assert p.scale == 1
+}
+
+test "sma oracle_28" {
+    let p = sma_word(5,2,0,[61499u16,43102u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4030441566u64
+    assert p.scale == 0
+}
+
+test "sma oracle_29" {
+    let p = sma_word(6,4,2,[62501u16,5952u16,41375u16,33394u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 17592493085749641842u64
+    assert p.scale == 2
+}
+
+test "sma oracle_30" {
+    let p = sma_word(1,1,3,[15988u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15988u64
+    assert p.scale == 3
+}
+
+test "sma oracle_31" {
+    let p = sma_word(2,2,1,[5062u16,55405u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 331798637u64
+    assert p.scale == 1
+}
+
+test "sma oracle_32" {
+    let p = sma_word(3,1,4,[13607u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 13607u64
+    assert p.scale == 4
+}
+
+test "sma oracle_33" {
+    let p = sma_word(4,2,3,[17393u16,27804u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1139895452u64
+    assert p.scale == 3
+}
+
+test "sma oracle_34" {
+    let p = sma_word(5,2,0,[60462u16,17845u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3962455477u64
+    assert p.scale == 0
+}
+
+test "sma oracle_35" {
+    let p = sma_word(6,4,1,[39824u16,14767u16,39746u16,8633u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 11209522898912027065u64
+    assert p.scale == 1
+}
+
+test "sma oracle_36" {
+    let p = sma_word(1,1,2,[59475u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 6061u64
+    assert p.scale == 2
+}
+
+test "sma oracle_37" {
+    let p = sma_word(2,2,0,[23549u16,27960u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1543335224u64
+    assert p.scale == 0
+}
+
+test "sma oracle_38" {
+    let p = sma_word(3,1,1,[25386u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 25386u64
+    assert p.scale == 1
+}
+
+test "sma oracle_39" {
+    let p = sma_word(4,2,3,[47084u16,21083u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3085718107u64
+    assert p.scale == 3
+}
+
+test "sma oracle_40" {
+    let p = sma_word(5,2,0,[15173u16,29664u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 994407392u64
+    assert p.scale == 0
+}
+
+test "sma oracle_41" {
+    let p = sma_word(6,4,3,[5567u16,10258u16,10313u16,5396u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1567015253798622484u64
+    assert p.scale == 3
+}
+
+test "sma oracle_42" {
+    let p = sma_word(1,1,0,[17254u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 17254u64
+    assert p.scale == 0
+}
+
+test "sma oracle_43" {
+    let p = sma_word(2,2,3,[20360u16,11591u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1334324551u64
+    assert p.scale == 3
+}
+
+test "sma oracle_44" {
+    let p = sma_word(3,1,3,[37137u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 37137u64
+    assert p.scale == 3
+}
+
+test "sma oracle_45" {
+    let p = sma_word(4,2,0,[2411u16,4046u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 158011342u64
+    assert p.scale == 0
+}
+
+test "sma oracle_46" {
+    let p = sma_word(5,2,0,[41008u16,13775u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2687514063u64
+    assert p.scale == 0
+}
+
+test "sma oracle_47" {
+    let p = sma_word(6,4,3,[10466u16,4825u16,24164u16,38515u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2945937831054579315u64
+    assert p.scale == 3
+}
+
+test "sma oracle_48" {
+    let p = sma_word(1,1,4,[53021u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 12515u64
+    assert p.scale == 4
+}
+
+test "sma oracle_49" {
+    let p = sma_word(2,2,3,[20311u16,42186u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1331143882u64
+    assert p.scale == 3
+}
+
+test "sma oracle_50" {
+    let p = sma_word(3,1,3,[35468u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 35468u64
+    assert p.scale == 3
+}
+
+test "sma oracle_51" {
+    let p = sma_word(4,2,1,[61342u16,4709u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4020114021u64
+    assert p.scale == 1
+}
+
+test "sma oracle_52" {
+    let p = sma_word(5,2,0,[39391u16,40370u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2581568946u64
+    assert p.scale == 0
+}
+
+test "sma oracle_53" {
+    let p = sma_word(6,4,0,[57705u16,15284u16,45955u16,17158u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16242579178380280582u64
+    assert p.scale == 0
+}
+
+test "sma oracle_54" {
+    let p = sma_word(1,1,4,[36904u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 28632u64
+    assert p.scale == 4
+}
+
+test "sma oracle_55" {
+    let p = sma_word(2,2,2,[45978u16,28209u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1281724879u64
+    assert p.scale == 2
+}
+
+test "sma oracle_56" {
+    let p = sma_word(3,1,0,[33675u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 33675u64
+    assert p.scale == 0
+}
+
+test "sma oracle_57" {
+    let p = sma_word(4,2,2,[62453u16,62672u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4092982480u64
+    assert p.scale == 2
+}
+
+test "sma oracle_58" {
+    let p = sma_word(5,2,0,[34434u16,37881u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2256704505u64
+    assert p.scale == 0
+}
+
+test "sma oracle_59" {
+    let p = sma_word(6,4,1,[44292u16,21651u16,53462u16,53821u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 12467182662309040701u64
+    assert p.scale == 1
+}
+
+test "sma oracle_60" {
+    let p = sma_word(1,1,3,[57207u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 8329u64
+    assert p.scale == 3
+}
+
+test "sma oracle_61" {
+    let p = sma_word(2,2,2,[29377u16,44332u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1925295404u64
+    assert p.scale == 2
+}
+
+test "sma oracle_62" {
+    let p = sma_word(3,1,0,[19262u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 19262u64
+    assert p.scale == 0
+}
+
+test "sma oracle_63" {
+    let p = sma_word(4,2,2,[7456u16,11775u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 488648191u64
+    assert p.scale == 2
+}
