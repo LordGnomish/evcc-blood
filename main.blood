@@ -158,8 +158,8 @@ test "negative action is invalid" {
     assert evaluate(s).status == 1
 }
 // Strict synthetic native CLI; only reads process argv and writes proposal JSON.
-priv fn parse_shadow_arg(index: u64) -> Option<u32> {
-    let .Some(raw) = std.rt.arg_at(index) else { return .None }
+priv fn parse_shadow_arg(index: u64) -> Option<u32> needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.arg(index) else { return .None }
     if raw.len() == 0u64 || raw.len() > 10u64 || raw.byte(0u64) == 43u8 { return .None }
     try {
         let n = std.text.parse_u64(raw)?
@@ -170,7 +170,7 @@ priv fn parse_shadow_arg(index: u64) -> Option<u32> {
         std.Overflow { .. } => .None,
     }
 }
-pub fn main() -> u8 needs { std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -179,7 +179,7 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
     let .Some(surplus) = parse_shadow_arg(5u64) else { return 2 }
     let .Some(request) = parse_shadow_arg(6u64) else { return 2 }
     let .Some(wallbox) = parse_shadow_arg(7u64) else { return 2 }
-    if std.rt.arg_at(8u64) is .Some(_) { return 2 }
+    if std.sys.Env.arg(8u64) is .Some(_) { return 2 }
     if fresh > 1 || connected > 1 || hold > 1 { return 2 }
     let proposal = proposed_next_slot_charge_wh(NextSlotInput {
         telemetry_fresh: fresh == 1, grid_connected: connected == 1, owner_hold: hold == 1,
