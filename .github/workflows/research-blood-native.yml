@@ -70,7 +70,7 @@ jobs:
           fi
           "$blood" check 2>&1 | tee "$evidence/check.txt"
           "$blood" lint 2>&1 | tee "$evidence/lint.txt"
-          "$blood" test --engine native 2>&1 | tee "$evidence/native-tests.txt"
+          "$blood" test main.blood --engine native 2>&1 | tee "$evidence/native-tests.txt"
           python3 - "$evidence/native-tests.txt" "$expected" <<'PY'
           import pathlib, re, sys
           log = pathlib.Path(sys.argv[1]).read_text()
@@ -83,7 +83,11 @@ jobs:
               raise SystemExit(f'native test count mismatch: {rows[0]}, expected={expected}')
           print(f'Expected/picked/executed/passed: {expected}; failed/skipped/refused: 0')
           PY
-          "$blood" build --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          if [ "$LANE" = compiler-smoke ]; then
+            "$blood" build --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          else
+            "$blood" build experiment.main --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          fi
           test -x "$evidence/program"
           sha256sum "$evidence/program" | tee "$evidence/program.sha256"
           if [ "$LANE" = compiler-smoke ]; then
@@ -97,11 +101,11 @@ jobs:
             python3 scripts/check_physical_cli.py "$evidence/program" physical | tee "$evidence/physical-cli-tests.txt"
             python3 scripts/check_sma_cli.py "$evidence/program" sma | tee "$evidence/sma-cli-tests.txt"
             python3 scripts/check_sma_read_cli.py "$evidence/program" sma-read | tee "$evidence/sma-read-cli-tests.txt"
-            (cd research/sma-core && "$blood" check && "$blood" lint && "$blood" test --engine native) | tee "$evidence/sma-core-tests.txt"
+            ("$blood" check research/sma-core/main.blood && "$blood" lint research/sma-core/main.blood && "$blood" test research/sma-core/main.blood --engine native) | tee "$evidence/sma-core-tests.txt"
             python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(303,303,303,0,0,0),rows' "$evidence/sma-core-tests.txt"
-            (cd research/modbus-frame-core && "$blood" check && "$blood" lint && "$blood" test --engine native) | tee "$evidence/modbus-frame-core-tests.txt"
+            ("$blood" check research/modbus-frame-core/main.blood && "$blood" lint research/modbus-frame-core/main.blood && "$blood" test research/modbus-frame-core/main.blood --engine native) | tee "$evidence/modbus-frame-core-tests.txt"
             python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(38,38,38,0,0,0),rows' "$evidence/modbus-frame-core-tests.txt"
-            (cd research/modbus-loopback && "$blood" pkg lock && "$blood" check && "$blood" lint && "$blood" build --release -o "$evidence/modbus-loopback")
+            ("$blood" check research/modbus-loopback/main.blood && "$blood" lint research/modbus-loopback/main.blood && "$blood" build loopback_fixture.main --release -o "$evidence/modbus-loopback")
             sha256sum "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback.sha256"
             python3 scripts/check_modbus_loopback.py "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback-tests.txt"
             python3 scripts/check_modbus_multi_loopback.py "$evidence/modbus-loopback" multi | tee "$evidence/modbus-multi-loopback-tests.txt"
