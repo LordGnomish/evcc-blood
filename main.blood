@@ -1795,3 +1795,1360 @@ priv fn run_battery_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         0
     } catch { std.sys.IoError { .. } => 3 }
 }
+
+// Synthetic two-consumer grid-side feasibility; no allocation or command.
+@derive(Copy)
+struct JointResult { status: u32, ev_capacity: u32, battery_capacity: u32, joint_capacity: u32 }
+priv fn joint_result(status: u32, ev_capacity: u32, battery_capacity: u32, joint_capacity: u32) -> JointResult {
+    return JointResult { status: status, ev_capacity: ev_capacity, battery_capacity: battery_capacity, joint_capacity: joint_capacity }
+}
+priv fn joint_feasibility(n: u32, ev_deadline: u32, bat_deadline: u32, ev_goal: u32, bat_goal: u32, fresh: bool, grid: bool, single_writer: bool, hold: bool, site: [u32; 192], ev: [u32; 192], battery: [u32; 192]) -> JointResult {
+    if n == 0 || n > 192 || ev_deadline > n || bat_deadline > n || ev_goal > 19200000 || bat_goal > 19200000 { return joint_result(0, 0, 0, 0) }
+    let i: u64 = 0
+    while i < 192 {
+        if site[i] > 100000 || ev[i] > 100000 || battery[i] > 100000 { return joint_result(0, 0, 0, 0) }
+        if i >= n.to_u64() && (site[i] != 0 || ev[i] != 0 || battery[i] != 0) { return joint_result(0, 0, 0, 0) }
+        i = i + 1
+    }
+    if !fresh || !grid || !single_writer || hold { return joint_result(1, 0, 0, 0) }
+    let ev_sum: u32 = 0
+    let bat_sum: u32 = 0
+    let joint_sum: u32 = 0
+    i = 0
+    while i < n.to_u64() && i < 192 {
+        let ev_cap = if i < ev_deadline.to_u64() { ev[i] } else { 0 }
+        let bat_cap = if i < bat_deadline.to_u64() { battery[i] } else { 0 }
+        let s = site[i]
+        let ec = if ev_cap < s { ev_cap } else { s }
+        let bc = if bat_cap < s { bat_cap } else { s }
+        let pair = ev_cap + bat_cap
+        let jc = if pair < s { pair } else { s }
+        let next_ev = ev_sum + ec
+        let next_bat = bat_sum + bc
+        let next_joint = joint_sum + jc
+        ev_sum = next_ev
+        bat_sum = next_bat
+        joint_sum = next_joint
+        i = i + 1
+    }
+    let goal = ev_goal + bat_goal
+    let status = if ev_sum >= ev_goal && bat_sum >= bat_goal && joint_sum >= goal { 3 } else { 2 }
+    return joint_result(status, ev_sum, bat_sum, joint_sum)
+}
+
+test "joint one_slot_exact" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 60, 40, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 100
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 100
+}
+
+test "joint joint_contention" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 60, 60, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 100
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 100
+}
+
+test "joint ev_individual_shortfall" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 50
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 60, 20, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 50
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 100
+}
+
+test "joint battery_individual_shortfall" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 50
+    let x = joint_feasibility(1, 1, 1, 20, 60, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 100
+    assert x.battery_capacity == 50
+    assert x.joint_capacity == 100
+}
+
+test "joint different_deadlines" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    site[1] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    ev[1] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    battery[1] = 100
+    let x = joint_feasibility(2, 1, 2, 100, 100, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 100
+    assert x.battery_capacity == 200
+    assert x.joint_capacity == 200
+}
+
+test "joint different_deadlines_reverse" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    site[1] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    ev[1] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    battery[1] = 100
+    let x = joint_feasibility(2, 2, 1, 100, 100, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 200
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 200
+}
+
+test "joint early_deadline_contention" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    site[1] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    ev[1] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    battery[1] = 100
+    let x = joint_feasibility(2, 1, 1, 80, 40, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 100
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 100
+}
+
+test "joint no_site" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    ev[1] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    battery[1] = 100
+    let x = joint_feasibility(2, 2, 2, 1, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint zero_goals" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 1, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint zero_deadline_no_goal" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 0, 1, 0, 100, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 100
+}
+
+test "joint zero_deadline_goal" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 0, 1, 1, 50, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 100
+    assert x.joint_capacity == 100
+}
+
+test "joint per_device_caps" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    site[1] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 10
+    ev[1] = 20
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 30
+    battery[1] = 40
+    let x = joint_feasibility(2, 2, 2, 30, 70, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 30
+    assert x.battery_capacity == 70
+    assert x.joint_capacity == 100
+}
+
+test "joint invalid_zero_n" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(0, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 0
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint invalid_n_large" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(193, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 0
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint invalid_deadline" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 2, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 0
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint invalid_goal" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 19200001, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 0
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint invalid_cap" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100001
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 1, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 0
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint inactive_tail" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    site[1] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 0
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint stale" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 1, 1, false, true, true, false, site, ev, battery)
+    assert x.status == 1
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint off_grid" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 1, 1, true, false, true, false, site, ev, battery)
+    assert x.status == 1
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint other_writer" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 1, 1, true, true, false, false, site, ev, battery)
+    assert x.status == 1
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint hold" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 100
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 100
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 100
+    let x = joint_feasibility(1, 1, 1, 1, 1, true, true, true, true, site, ev, battery)
+    assert x.status == 1
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint max_feasible" {
+    let site: [u32; 192] = [100000u32; 192]
+    let ev: [u32; 192] = [100000u32; 192]
+    let battery: [u32; 192] = [100000u32; 192]
+    let x = joint_feasibility(192, 192, 192, 9600000, 9600000, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 19200000
+    assert x.battery_capacity == 19200000
+    assert x.joint_capacity == 19200000
+}
+
+test "joint max_contention" {
+    let site: [u32; 192] = [100000u32; 192]
+    let ev: [u32; 192] = [100000u32; 192]
+    let battery: [u32; 192] = [100000u32; 192]
+    let x = joint_feasibility(192, 192, 192, 19200000, 19200000, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 19200000
+    assert x.battery_capacity == 19200000
+    assert x.joint_capacity == 19200000
+}
+
+test "joint oracle_0" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    let x = joint_feasibility(1, 1, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_1" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    site[2] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(3, 3, 0, 5, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_2" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    ev[1] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 1
+    let x = joint_feasibility(2, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_3" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 0, 0, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_4" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_5" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 1
+    let x = joint_feasibility(2, 0, 0, 4, 4, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_6" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_7" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 1, 0, 4, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_8" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    ev[1] = 3
+    ev[2] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 1
+    let x = joint_feasibility(3, 3, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_9" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    let x = joint_feasibility(1, 0, 0, 5, 4, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_10" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 2
+    site[2] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 3
+    battery[2] = 1
+    let x = joint_feasibility(3, 0, 2, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_11" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 2
+    site[2] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 3
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 3
+    let x = joint_feasibility(3, 2, 3, 3, 3, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_12" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 1
+    let x = joint_feasibility(2, 0, 2, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_13" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    ev[1] = 3
+    ev[2] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 2
+    let x = joint_feasibility(3, 0, 2, 2, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_14" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 1
+    site[2] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 1
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 1
+    battery[2] = 2
+    let x = joint_feasibility(3, 3, 2, 2, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 5
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 5
+}
+
+test "joint oracle_15" {
+    let site: [u32; 192] = [0u32; 192]
+    site[2] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 2
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 2
+    battery[2] = 1
+    let x = joint_feasibility(3, 0, 0, 0, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_16" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 1, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_17" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    let x = joint_feasibility(2, 1, 1, 2, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_18" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[2] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    ev[1] = 3
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 3
+    let x = joint_feasibility(3, 1, 1, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_19" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    ev[1] = 3
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 1
+    battery[2] = 1
+    let x = joint_feasibility(3, 1, 3, 6, 3, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_20" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_21" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 1
+    site[2] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 2
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 3
+    battery[2] = 1
+    let x = joint_feasibility(3, 0, 1, 4, 3, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_22" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    site[1] = 2
+    site[2] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    ev[2] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 3
+    battery[2] = 2
+    let x = joint_feasibility(3, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_23" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 3
+    let x = joint_feasibility(2, 2, 0, 0, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_24" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    let x = joint_feasibility(1, 1, 1, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_25" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[2] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    ev[1] = 2
+    ev[2] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[2] = 1
+    let x = joint_feasibility(3, 3, 0, 4, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_26" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 1
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 3
+    battery[2] = 3
+    let x = joint_feasibility(3, 1, 1, 0, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_27" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    site[2] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 1
+    battery[2] = 3
+    let x = joint_feasibility(3, 1, 1, 4, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_28" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[2] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 2
+    ev[2] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 2
+    let x = joint_feasibility(3, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_29" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 1
+    let x = joint_feasibility(2, 2, 2, 2, 5, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_30" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 1
+    let x = joint_feasibility(2, 1, 2, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_31" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 1, 1, 2, 3, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_32" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[2] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 1
+    ev[2] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 3
+    battery[2] = 3
+    let x = joint_feasibility(3, 0, 3, 0, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_33" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    site[2] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[2] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[2] = 1
+    let x = joint_feasibility(3, 1, 0, 2, 5, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_34" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    let x = joint_feasibility(1, 1, 0, 1, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_35" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[2] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 2
+    ev[2] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 1
+    battery[2] = 2
+    let x = joint_feasibility(3, 3, 1, 3, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_36" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 1
+    site[2] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    ev[2] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 2
+    battery[2] = 3
+    let x = joint_feasibility(3, 3, 2, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_37" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 1
+    let x = joint_feasibility(2, 1, 2, 5, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_38" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 3
+    let x = joint_feasibility(2, 2, 2, 1, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_39" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    let x = joint_feasibility(1, 1, 1, 3, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_40" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    let x = joint_feasibility(1, 0, 1, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_41" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 0, 0, 6, 5, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_42" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 1
+    let x = joint_feasibility(2, 2, 0, 1, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_43" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 3
+    let x = joint_feasibility(2, 2, 2, 2, 5, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 5
+}
+
+test "joint oracle_44" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_45" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(2, 2, 1, 2, 3, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_46" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 3
+    site[2] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 1
+    battery[2] = 2
+    let x = joint_feasibility(3, 2, 3, 1, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 5
+}
+
+test "joint oracle_47" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 3
+    let x = joint_feasibility(2, 1, 2, 2, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_48" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_49" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    let x = joint_feasibility(1, 0, 1, 1, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_50" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    let x = joint_feasibility(2, 1, 2, 0, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_51" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    let x = joint_feasibility(1, 0, 1, 5, 5, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_52" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    battery[1] = 2
+    let x = joint_feasibility(2, 2, 2, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_53" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    let x = joint_feasibility(1, 1, 1, 2, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 3
+    assert x.battery_capacity == 1
+    assert x.joint_capacity == 3
+}
+
+test "joint oracle_54" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_55" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    site[1] = 2
+    site[2] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[1] = 1
+    ev[2] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 2
+    battery[2] = 2
+    let x = joint_feasibility(3, 0, 3, 1, 2, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 5
+    assert x.joint_capacity == 5
+}
+
+test "joint oracle_56" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(2, 1, 2, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 1
+}
+
+test "joint oracle_57" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 1
+    site[1] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    ev[1] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 3
+    let x = joint_feasibility(2, 1, 2, 3, 6, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 1
+    assert x.battery_capacity == 3
+    assert x.joint_capacity == 4
+}
+
+test "joint oracle_58" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 1
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 2
+    let x = joint_feasibility(1, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_59" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 3
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 1, 1, 5, 5, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 2
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_60" {
+    let site: [u32; 192] = [0u32; 192]
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 1
+    battery[1] = 1
+    battery[2] = 3
+    let x = joint_feasibility(3, 0, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_61" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 2
+    let battery: [u32; 192] = [0u32; 192]
+    battery[0] = 3
+    battery[1] = 3
+    let x = joint_feasibility(2, 1, 2, 4, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 2
+    assert x.joint_capacity == 2
+}
+
+test "joint oracle_62" {
+    let site: [u32; 192] = [0u32; 192]
+    site[1] = 1
+    site[2] = 1
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 2
+    ev[1] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    battery[1] = 1
+    battery[2] = 2
+    let x = joint_feasibility(3, 1, 0, 0, 0, true, true, true, false, site, ev, battery)
+    assert x.status == 3
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
+test "joint oracle_63" {
+    let site: [u32; 192] = [0u32; 192]
+    site[0] = 2
+    let ev: [u32; 192] = [0u32; 192]
+    ev[0] = 3
+    let battery: [u32; 192] = [0u32; 192]
+    let x = joint_feasibility(1, 0, 0, 5, 1, true, true, true, false, site, ev, battery)
+    assert x.status == 2
+    assert x.ev_capacity == 0
+    assert x.battery_capacity == 0
+    assert x.joint_capacity == 0
+}
+
