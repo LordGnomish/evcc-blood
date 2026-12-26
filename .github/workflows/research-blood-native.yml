@@ -87,6 +87,8 @@ jobs:
           sha256sum "$evidence/program" | tee "$evidence/program.sha256"
           if [ "$LANE" = compiler-smoke ]; then
             test "$("$evidence/program")" = 'hello from smoke'
+          else
+            python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()

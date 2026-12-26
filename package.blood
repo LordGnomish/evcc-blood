@@ -1,1 +1,1 @@
-Package {name:"experiment",src:".",entry:"experiment.main"}
+Package { name: "experiment", src: ".", entry: "experiment.main", caps: [.Stdio], test_caps: [], toolchain: "0.0.23" }
