@@ -9726,7 +9726,7 @@ priv fn goe_http_parse(raw:str,expected:str,identity:bool,profile:bool,fresh:boo
         if amp<0 || amp>255 || !goe_http_version_ok(version) {return goe_http_empty(2,0)}
         let x=GoeHttpFields {shape:1,version_match:if version==expected {1u8} else {0u8},car_known:car.known,error_known:err.known,allowed_known:acu.known,car:car.value,error:err.value,allowed:acu.value,alw:if alw {1u8} else {0u8},adi:if adi {1u8} else {0u8},requested:amp.to_u8()}
         return goe_http_gate(x,identity,profile,fresh)
-    } catch {std.json.Bad { .. }=>goe_http_empty(2,0),std.json.NotFound { .. }=>goe_http_empty(2,0)}
+    } catch {std.json.Bad { .. }=>goe_http_empty(2,0),std.NotFound { .. }=>goe_http_empty(2,0)}
 }
 priv fn run_goe_http_shadow()->u8 needs {std.sys.Env,std.sys.Stdio} {
     let .Some(raw)=std.sys.Env.arg(1u64) else {return 2}
