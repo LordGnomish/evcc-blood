@@ -267,3 +267,40 @@ pub fn goe_http_untrusted(raw:[u8],expected:str)->(GoeHttpResult,u8,u8) {
     let .Some(x)=goe_http_fields(raw,expected) else {return (goe_http_empty(2,0),0,0)}
     return (goe_http_gate(x,false,false,false),x.shape,x.version_match)
 }
+
+
+test "goe http untrusted valid_positive" {
+let raw=b"{\"car\":2,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"amp\":16,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted firmware_mismatch" {
+let raw=b"{\"car\":2,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"amp\":16,\"fwv\":\"2.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==0 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted malformed" {
+let raw=b"not json"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==2 && shape==0 && vmatch==0 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted missing_key" {
+let raw=b"{\"car\":2,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==2 && shape==0 && vmatch==0 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted null_numeric" {
+let raw=b"{\"car\":null,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"amp\":16,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted reported_fault" {
+let raw=b"{\"car\":4,\"err\":3,\"acu\":0,\"alw\":false,\"adi\":false,\"amp\":0,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
