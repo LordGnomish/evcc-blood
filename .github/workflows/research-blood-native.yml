@@ -126,7 +126,12 @@ jobs:
             (cd "$standalone" && "$blood" check && "$blood" lint && "$blood" build goe_http_loopback.main --release -o "$evidence/goe-http-loopback")
             sha256sum "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback.sha256"
             python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback-tests.txt"
-            (cd "$standalone" && "$blood" build goe_http_loopback.raw_main --release -o "$evidence/goe-http-raw")
+            raw_candidate="$tmp/goe-http-raw"
+            mkdir -p "$raw_candidate/goe-http-core"
+            cp research/goe-http-raw/{main.blood,package.blood,workspace.blood} "$raw_candidate/"
+            cp research/goe-http-core/{main.blood,package.blood} "$raw_candidate/goe-http-core/"
+            cmp research/goe-http-core/main.blood "$raw_candidate/goe-http-core/main.blood"
+            (cd "$raw_candidate" && "$blood" pkg lock && "$blood" check && "$blood" lint && "$blood" build goe_http_raw.main --release -o "$evidence/goe-http-raw")
             sha256sum "$evidence/goe-http-raw" | tee "$evidence/goe-http-raw.sha256"
             python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-raw" raw | tee "$evidence/goe-http-raw-tests.txt"
             grep -Fx "23/23 actual fixed loopback native HTTP cases passed" "$evidence/goe-http-raw-tests.txt"

@@ -99,9 +99,9 @@ priv fn decode_response(raw:[u8])->Option<std.bytes.Bytes> {
     }
     return .None
 }
-priv fn pull(synthetic:bool)->(goe_http_core.GoeHttpResult,bool,u8,u8) needs { std.sys.Clock,std.sys.Net,std.sys.Poll } {
+priv fn pull()->(goe_http_core.GoeHttpResult,bool) needs { std.sys.Clock,std.sys.Net,std.sys.Poll } {
     let start=std.sys.Clock.now()
-    if start>18446744073509551615u64 {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
+    if start>18446744073509551615u64 {return (goe_http_core.goe_http_empty(6,0),false)}
     let deadline=start+200000000u64
     try {
         let fd:std.os.Fd=std.sys.Net.connect(std.sys.SocketAddr.localhost(18766),.Some(std.os.Timespec {sec:0,nsec:100000000}))?
@@ -116,25 +116,25 @@ priv fn pull(synthetic:bool)->(goe_http_core.GoeHttpResult,bool,u8,u8) needs { s
         let closed=false
         while raw.len()<=6144 {
             let now=std.sys.Clock.now()
-            if now<start || now>=deadline {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
+            if now<start || now>=deadline {return (goe_http_core.goe_http_empty(6,0),false)}
             let ready=std.sys.Poll.wait(mut p,mut events,.Some(deadline-now))?
-            if ready==0 {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
+            if ready==0 {return (goe_http_core.goe_http_empty(6,0),false)}
             let remaining=6145u64-raw.len()
             let n=std.sys.Net.recv_upto(fd,mut raw,remaining)?
             if n==0 {closed=true;break}
-            if n>remaining {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
+            if n>remaining {return (goe_http_core.goe_http_empty(6,0),false)}
         }
-        if !closed || raw.len()>6144 {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
-        let .Some(body)=decode_response(raw.view_of()) else {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
-        let (v,shape,version)=if synthetic {(goe_http_core.goe_http_parse(body.view_of(),"60.4",true,true,true),0u8,0u8)} else {goe_http_core.goe_http_untrusted(body.view_of(),"60.4")}
+        if !closed || raw.len()>6144 {return (goe_http_core.goe_http_empty(6,0),false)}
+        let .Some(body)=decode_response(raw.view_of()) else {return (goe_http_core.goe_http_empty(6,0),false)}
+        let v=goe_http_core.goe_http_parse(body.view_of(),"60.4",true,true,true)
         let end=std.sys.Clock.now()
-        if end<start || end>=deadline {return (goe_http_core.goe_http_empty(6,0),false,0,0)}
-        return (v,true,shape,version)
-    } catch {std.sys.IoError {..}=> (goe_http_core.goe_http_empty(6,0),false,0,0)}
+        if end<start || end>=deadline {return (goe_http_core.goe_http_empty(6,0),false)}
+        return (v,true)
+    } catch {std.sys.IoError {..}=> (goe_http_core.goe_http_empty(6,0),false)}
 }
 pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Clock,std.sys.Net,std.sys.Poll} {
     if std.sys.Env.arg(0u64) is .Some(_) {return 2}
-    let (v,ok,_,_)=pull(true)
+    let (v,ok)=pull()
     let code=v.code
     let car=v.car
     let allow=v.allow
@@ -145,25 +145,6 @@ pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Clock,std.sys.Net,std
     let transport=if ok {"true"} else {"false"}
     try {
         std.sys.Stdio.write_out("{\"code\":${code},\"car\":${car},\"allow\":${allow},\"allowed_amps\":${amps},\"requested_amps\":${requested},\"adapter_16a\":${adapter},\"reported_error\":${err},\"measured\":false,\"trusted\":false,\"transport_ok\":${transport}}\n")?
-        0
-    } catch {std.sys.IoError {..}=>3}
-}
-
-// Separate executable entry: no runtime option to enable synthetic admission.
-pub fn raw_main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Clock,std.sys.Net,std.sys.Poll} {
-    if std.sys.Env.arg(0u64) is .Some(_) {return 2}
-    let (v,ok,shape,version)=pull(false)
-    let code=v.code
-    let car=v.car
-    let allow=v.allow
-    let amps=v.allowed_amps
-    let requested=v.requested_amps
-    let adapter=v.adapter_16a
-    let err=v.reported_error
-    let transport=if ok {"true"} else {"false"}
-    let status=if ok {200u64} else {0u64}
-    try {
-        std.sys.Stdio.write_out("{\"code\":${code},\"car\":${car},\"allow\":${allow},\"allowed_amps\":${amps},\"requested_amps\":${requested},\"adapter_16a\":${adapter},\"reported_error\":${err},\"measured\":false,\"trusted\":false,\"transport_ok\":${transport},\"accepted_http_status\":${status},\"raw_shape\":${shape},\"raw_version_match\":${version}}\n")?
         0
     } catch {std.sys.IoError {..}=>3}
 }
