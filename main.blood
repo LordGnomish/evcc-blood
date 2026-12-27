@@ -9384,6 +9384,7 @@ assert v.decision.status==1 && v.bindings[0]==31 && v.bindings[1]==32 && v.bindi
 
 // Synthetic MCP fixture only, not a live input source. Actual bound whole-slot policy is invoked.
 priv fn hems_synthetic_preview(scenario:u8)->HemsBoundVerdict {
+    if scenario>=10 && scenario<=17 {return ev_bridge_preview(scenario)}
     let s=hems_scope_fixture()
 let c=test_hems()
 let r=hems_adjust_loads()
@@ -9424,6 +9425,14 @@ priv fn hems_scenario(name:str)->Option<u8> {
     if name=="over_budget" {return .Some(4)}
     if name=="wrong_lease" {return .Some(5)}
     if name=="cutover" {return .Some(6)}
+    if name=="ev_nominal" {return .Some(10)}
+    if name=="ev_wrong_pair" {return .Some(11)}
+    if name=="ev_no_meter" {return .Some(12)}
+    if name=="ev_stale" {return .Some(13)}
+    if name=="ev_limit" {return .Some(14)}
+    if name=="ev_island" {return .Some(15)}
+    if name=="ev_unsafe_phase" {return .Some(16)}
+    if name=="ev_over_budget" {return .Some(17)}
     return .None
 }
 priv fn hems_preview_text(v:HemsBoundVerdict)->str {
@@ -9441,7 +9450,7 @@ priv fn hems_preview_text(v:HemsBoundVerdict)->str {
 }
 priv fn run_hems_mcp()->u8 needs {std.sys.Stdio} {
     try {
-        let schema=mcp.Schema.parse(r#"{"type":"object","properties":{"scenario":{"type":"string","enum":["nominal","island","stale","over_budget","wrong_lease","cutover"]}},"required":["scenario"],"additionalProperties":false}"#)?
+        let schema=mcp.Schema.parse(r#"{"type":"object","properties":{"scenario":{"type":"string","enum":["nominal","island","stale","over_budget","wrong_lease","cutover","ev_nominal","ev_wrong_pair","ev_no_meter","ev_stale","ev_limit","ev_island","ev_unsafe_phase","ev_over_budget"]}},"required":["scenario"],"additionalProperties":false}"#)?
         let tool=mcp.Tool.new("hems_slot_preview","Read-only preview of a synthetic whole-slot energy policy; no device commands",move schema)
         let tool=mcp.Tool.with_annotations(move tool,mcp.Tool.Annotations {read_only_hint:.Some(true),destructive_hint:.Some(false),idempotent_hint:.Some(true),open_world_hint:.Some(false)})
         let catalog=mcp.Catalog.new(tools:[move tool])?
@@ -11094,4 +11103,63 @@ test "ev bridge actual_hems_bad_lease" {
     c.single_writer=false
     let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
     assert v.decision.status==5 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+// MCP exposes only enumerated synthetic EV integration cases. No caller-supplied
+// identity, trust flags, live telemetry, plan, or command channel.
+priv fn ev_bridge_preview(scenario:u8)->HemsBoundVerdict {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    if scenario==10 {} else if scenario==11 {e.observed_pair=78} else if scenario==12 {e.meter_verified=false} else if scenario==13 {t.captured=985000} else if scenario==14 {t.soc=8000} else if scenario==15 {c.island=true} else if scenario==16 {e.meter_ma=[1,3000,0]} else if scenario==17 {c.limit_w=2000} else {return hems_bound_empty(3)}
+    return ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+}
+
+test "hems mcp ev_nominal" {
+    let v=hems_synthetic_preview(10)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7
+}
+
+test "hems mcp ev_wrong_pair" {
+    let v=hems_synthetic_preview(11)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
+}
+
+test "hems mcp ev_no_meter" {
+    let v=hems_synthetic_preview(12)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
+}
+
+test "hems mcp ev_stale" {
+    let v=hems_synthetic_preview(13)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
+}
+
+test "hems mcp ev_limit" {
+    let v=hems_synthetic_preview(14)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
+}
+
+test "hems mcp ev_island" {
+    let v=hems_synthetic_preview(15)
+    assert v.decision.status==2 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
+}
+
+test "hems mcp ev_unsafe_phase" {
+    let v=hems_synthetic_preview(16)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
+}
+
+test "hems mcp ev_over_budget" {
+    let v=hems_synthetic_preview(17)
+    assert v.decision.status==9 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
 }
