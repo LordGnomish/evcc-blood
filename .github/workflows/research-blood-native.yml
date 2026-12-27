@@ -125,7 +125,7 @@ jobs:
             cmp research/goe-http-core/main.blood "$standalone/goe-http-core/main.blood"
             (cd "$standalone" && "$blood" pkg lock)
             (cd "$standalone/goe-http-core" && "$blood" check && "$blood" lint && "$blood" test main.blood --engine native) | tee "$evidence/goe-http-core-tests.txt"
-            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(35,35,35,0,0,0),rows' "$evidence/goe-http-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(87,87,87,0,0,0),rows' "$evidence/goe-http-core-tests.txt"
             (cd "$standalone" && "$blood" check && "$blood" lint && "$blood" build goe_http_loopback.main --release -o "$evidence/goe-http-loopback")
             sha256sum "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback.sha256"
             python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback-tests.txt"
