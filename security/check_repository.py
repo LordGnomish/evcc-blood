@@ -13,6 +13,19 @@ import subprocess
 import tomllib
 
 MAX_FILE = 2 * 1024 * 1024
+# This Blood branch is documentation-only, apart from the source-security tooling.
+# A product/native source addition requires a deliberate separately reviewed scope change.
+DOCUMENTATION_SCOPE = frozenset({
+    ".github/workflows/research-security.yml",
+    "CONTRIBUTING.md", "README.md", "RESEARCH_STATUS.md",
+    "security/README.md", "security/check_repository.py", "security/check_sarif.py",
+    "security/test_repository.py", "security/test_sarif.py",
+})
+
+def check_documentation_scope(paths: list[pathlib.PurePosixPath]) -> None:
+    if {str(p) for p in paths} != DOCUMENTATION_SCOPE or len(paths)!=len(DOCUMENTATION_SCOPE):
+        raise ValueError("documentation-only tracked scope changed; independent review required")
+
 SOURCE_SUFFIX = {".py":"python", ".c":"c_cpp", ".h":"c_cpp", ".cc":"c_cpp", ".cpp":"c_cpp", ".hpp":"c_cpp",
                  ".rt":"rattle", ".antt":"antt", ".blood":"blood"}
 MANIFEST_NAMES = {"pyproject.toml","requirements.txt","requirements-dev.txt","poetry.lock","uv.lock","Pipfile","Pipfile.lock",
@@ -38,17 +51,23 @@ def tracked(root: pathlib.Path) -> list[pathlib.PurePosixPath]:
         if not line: continue
         meta,path=line.split(b"\t",1)
         mode,_,stage=meta.split()
-        if mode not in (b"100644",b"100755") or stage!=b"0":
-            raise ValueError("symlink/submodule/unmerged index entry is not admitted")
+        if mode != b"100644" or stage!=b"0":
+            raise ValueError("executable/symlink/submodule/unmerged index entry is not admitted")
         p=checked_path(path.decode("utf-8",errors="strict"))
         f=root.joinpath(*p.parts)
-        if f.is_symlink() or not f.is_file() or f.stat().st_size>MAX_FILE:
+        if (any(root.joinpath(*p.parts[:i]).is_symlink() for i in range(1,len(p.parts)+1))
+                or not f.is_file() or f.stat().st_size>MAX_FILE or f.stat().st_nlink!=1):
             raise ValueError("nonregular or oversized tracked file")
+        data=f.read_bytes()
+        if b"\0" in data:
+            raise ValueError("opaque tracked bytes are not admitted")
+        data.decode("utf-8",errors="strict")
         out.append(p)
     if not out or len(set(out))!=len(out):
         raise ValueError("empty or duplicate tracked inventory")
     if subprocess.check_output(["git","status","--porcelain","--untracked-files=no"],cwd=root):
         raise ValueError("modified tracked worktree")
+    check_documentation_scope(out)
     return sorted(out)
 
 def inventory(root: pathlib.Path, paths: list[pathlib.PurePosixPath]) -> dict:
@@ -83,13 +102,18 @@ def inventory(root: pathlib.Path, paths: list[pathlib.PurePosixPath]) -> dict:
         "sca":"PR dependency-review supported graph deltas only; source SBOM not installed dependency or compiler/runtime inventory",
     }
 
-def check_archive(root: pathlib.Path, paths: list[pathlib.PurePosixPath]) -> None:
+def check_archive(root: pathlib.Path, paths: list[pathlib.PurePosixPath], checkout: pathlib.Path|None=None) -> None:
     seen=set()
     for f in root.rglob("*"):
         if f.is_symlink() or not(f.is_file() or f.is_dir()):
             raise ValueError("nonregular archive object")
         if f.is_file(): seen.add(checked_path(f.relative_to(root).as_posix()))
     if seen!=set(paths): raise ValueError("source archive differs from tracked inventory")
+    if checkout is not None:
+        for p in paths:
+            f=root.joinpath(*p.parts)
+            if f.stat().st_size>MAX_FILE or f.read_bytes()!=checkout.joinpath(*p.parts).read_bytes():
+                raise ValueError("archive content differs from tracked source")
 
 def main() -> None:
     parser=argparse.ArgumentParser()
@@ -98,8 +122,9 @@ def main() -> None:
     args=parser.parse_args()
     root=pathlib.Path.cwd()
     paths=tracked(root)
-    if args.archive_root: check_archive(args.archive_root,paths)
+    if args.archive_root: check_archive(args.archive_root,paths,root)
     result=inventory(root,paths)
+    result["source_scope"]="documentation_only_plus_exact_security_tooling; no native application coverage"
     result["source_commit"]=subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip()
     args.out.write_text(json.dumps(result,sort_keys=True,indent=2)+"\n")
     print("Source inventory complete; no native SAST/runtime SCA or DAST claimed.")

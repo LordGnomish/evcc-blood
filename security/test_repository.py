@@ -1,7 +1,8 @@
 import pathlib
+import subprocess
 import tempfile
 import unittest
-from check_repository import checked_path, inventory, check_archive
+from check_repository import checked_path, inventory, check_archive, tracked, DOCUMENTATION_SCOPE
 class ScopeTests(unittest.TestCase):
     def test_denies_runtime_paths(self):
         for p in ("../outside","/abspath",".env","nested/creds.key","nested/data.db","nested/model.gguf","bad\nname","a//b"):
@@ -32,4 +33,61 @@ class ScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);(root/"a").write_text("synthetic");(root/"alias").symlink_to(root/"a")
             with self.assertRaises(ValueError):check_archive(root,[checked_path("a"),checked_path("alias")])
+class DocumentationScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=pathlib.Path(self.temp.name)
+        self.git("init","-q")
+        self.git("config","user.name","Synthetic QA")
+        self.git("config","user.email","fixture@example.invalid")
+        for path in sorted(DOCUMENTATION_SCOPE):
+            f=self.root/path
+            f.parent.mkdir(parents=True,exist_ok=True)
+            f.write_text("fixture")
+        self.git("add",".")
+        self.git("commit","-qm","fixture")
+    def tearDown(self):
+        self.temp.cleanup()
+    def git(self,*args):
+        return subprocess.check_output(["git",*args],cwd=self.root)
+    def test_exact_documentation_scope(self):
+        self.assertEqual({str(p) for p in tracked(self.root)},DOCUMENTATION_SCOPE)
+        result=inventory(self.root,tracked(self.root))
+        self.assertEqual(result["languages"]["python"],4)
+        self.assertEqual(result["python_non_security_count"],0)
+        self.assertEqual(result["dependency_and_compiler_manifest_digests"],[])
+    def test_foreign_paths_denied(self):
+        for path in ("setup.py","Setup.PY","setup.cfg","requirements-dev.in","Requirements.TXT",
+                     "PYPROJECT.TOML","prod.env","PROD.ENV","security/foreign.py","src/main.blood",
+                     "security/README.MD","security/extra.md","native.sh","native.bin",
+                     ".github/workflows/extra.yml","Makefile","environment.yaml","Pipfile",
+                     "poetry.lock","Cargo.toml","package.blood","BUILD.bazel"):
+            with self.subTest(path=path):
+                f=self.root/path
+                f.parent.mkdir(parents=True,exist_ok=True)
+                f.write_text("fixture")
+                self.git("add","--",path)
+                self.git("commit","-qm","extra")
+                with self.assertRaises(ValueError): tracked(self.root)
+                self.git("reset","--hard","HEAD~1")
+    def test_missing_path_denied(self):
+        self.git("rm","README.md")
+        self.git("commit","-qm","missing")
+        with self.assertRaises(ValueError): tracked(self.root)
+    def test_executable_allowed_name_denied(self):
+        self.git("update-index","--chmod=+x","security/check_repository.py")
+        self.git("commit","-qm","executable")
+        with self.assertRaises(ValueError): tracked(self.root)
+    def test_opaque_allowed_name_denied(self):
+        (self.root/"README.md").write_bytes(b"fixture"+bytes([0]))
+        self.git("add","README.md")
+        self.git("commit","-qm","opaque")
+        with self.assertRaises(ValueError): tracked(self.root)
+    def test_archive_modified_bytes_denied(self):
+        with tempfile.TemporaryDirectory() as d:
+            archive=pathlib.Path(d)
+            p=checked_path("README.md")
+            (archive/p).write_text("different")
+            with self.assertRaises(ValueError): check_archive(archive,[p],self.root)
+
 if __name__=="__main__":unittest.main()
