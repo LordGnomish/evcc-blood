@@ -11891,3 +11891,428 @@ assert v.decision.status==25 && v.decision.expires==0 && v.generation==0}
 
 test "hems mcp ev_pair_epoch" {let v=hems_synthetic_preview(19)
 assert v.decision.status==26 && v.decision.expires==0 && v.generation==0}
+
+// Bounded aggregate forecast advisory; no chronological or physical guarantee.
+@derive(Copy) struct ForecastBudgetInput {
+    source_verified: bool,
+    horizon_complete: bool,
+    identity_match: bool,
+    clock_match: bool,
+    capture_verified: bool,
+    now: u64,
+    capture: u64,
+    ttl: u64,
+    capacity: i64,
+    reserve: i64,
+    soc: i64,
+    pv_low: i64,
+    pv_high: i64,
+    demand_low: i64,
+    demand_high: i64
+}
+
+@derive(Copy) struct ForecastBudgetOutput {
+    code: u8,
+    lower: i64,
+    upper: i64,
+    shortfall: i64,
+    additional: i64,
+    conflict: bool,
+    expiry: u64
+}
+
+priv fn forecast_budget_max_i64(a: i64, b: i64) -> i64 {
+    if a > b { return a }
+    return b
+}
+
+priv fn forecast_budget_min_i64(a: i64, b: i64) -> i64 {
+    if a < b { return a }
+    return b
+}
+
+priv fn forecast_budget_denied() -> ForecastBudgetOutput {
+    return ForecastBudgetOutput { code: 2, lower: 0, upper: 0, shortfall: 0, additional: 0, conflict: false, expiry: 0 }
+}
+
+priv fn forecast_budget_evaluate(s: ForecastBudgetInput) -> ForecastBudgetOutput {
+    if s.source_verified == false { return forecast_budget_denied() }
+    if s.horizon_complete == false { return forecast_budget_denied() }
+    if s.identity_match == false { return forecast_budget_denied() }
+    if s.clock_match == false { return forecast_budget_denied() }
+    if s.capture_verified == false { return forecast_budget_denied() }
+    if s.capture == 0 { return forecast_budget_denied() }
+    if s.capture > s.now { return forecast_budget_denied() }
+    if s.ttl < 1 { return forecast_budget_denied() }
+    if s.ttl > 86400 { return forecast_budget_denied() }
+    let age = s.now - s.capture
+    if age >= s.ttl { return forecast_budget_denied() }
+    let max_u64: u64 = 18446744073709551615
+    if s.capture > max_u64 - s.ttl { return forecast_budget_denied() }
+    let expiry = s.capture + s.ttl
+    if s.capacity < 0 { return forecast_budget_denied() }
+    if s.capacity > 100000000 { return forecast_budget_denied() }
+    if s.capacity == 0 { return forecast_budget_denied() }
+    if s.reserve < 0 { return forecast_budget_denied() }
+    if s.reserve > 100000000 { return forecast_budget_denied() }
+    if s.soc < 0 { return forecast_budget_denied() }
+    if s.soc > 100000000 { return forecast_budget_denied() }
+    if s.pv_low < 0 { return forecast_budget_denied() }
+    if s.pv_low > 100000000 { return forecast_budget_denied() }
+    if s.pv_high < 0 { return forecast_budget_denied() }
+    if s.pv_high > 100000000 { return forecast_budget_denied() }
+    if s.demand_low < 0 { return forecast_budget_denied() }
+    if s.demand_low > 100000000 { return forecast_budget_denied() }
+    if s.demand_high < 0 { return forecast_budget_denied() }
+    if s.demand_high > 100000000 { return forecast_budget_denied() }
+    if s.reserve > s.capacity { return forecast_budget_denied() }
+    if s.soc > s.capacity { return forecast_budget_denied() }
+    if s.pv_low > s.pv_high { return forecast_budget_denied() }
+    if s.demand_low > s.demand_high { return forecast_budget_denied() }
+    let worst = forecast_budget_max_i64(s.demand_high - s.pv_low, 0)
+    let lower_need = s.reserve + worst
+    let lower = forecast_budget_min_i64(lower_need, s.capacity)
+    let sunny = forecast_budget_max_i64(s.pv_high - s.demand_low, 0)
+    let headroom = forecast_budget_min_i64(sunny, s.capacity - s.reserve)
+    let upper = s.capacity - headroom
+    let shortfall = forecast_budget_max_i64(lower_need - s.capacity, 0)
+    let additional = forecast_budget_max_i64(lower - s.soc, 0)
+    if shortfall > 0 {
+        return ForecastBudgetOutput { code: 3, lower: lower, upper: upper, shortfall: shortfall, additional: additional, conflict: true, expiry: expiry }
+    }
+    if lower > upper {
+        return ForecastBudgetOutput { code: 4, lower: lower, upper: upper, shortfall: shortfall, additional: additional, conflict: true, expiry: expiry }
+    }
+    return ForecastBudgetOutput { code: 1, lower: lower, upper: upper, shortfall: shortfall, additional: additional, conflict: false, expiry: expiry }
+}
+
+
+priv fn forecast_budget_valid_input() -> ForecastBudgetInput {
+    return ForecastBudgetInput {
+        source_verified: true,
+        horizon_complete: true,
+        identity_match: true,
+        clock_match: true,
+        capture_verified: true,
+        now: 1000,
+        capture: 900,
+        ttl: 200,
+        capacity: 1000,
+        reserve: 200,
+        soc: 500,
+        pv_low: 100,
+        pv_high: 300,
+        demand_low: 400,
+        demand_high: 600
+    }
+}
+
+priv fn forecast_budget_is_denied(output: ForecastBudgetOutput)-> bool {
+    return output.code==2 && output.lower==0 && output.upper==0 && output.shortfall==0 && output.additional==0 && !output.conflict && output.expiry==0
+}
+
+test "forecast_budget_positive_grey_day" {
+    let output = forecast_budget_evaluate(forecast_budget_valid_input())
+    assert output.code == 1
+    assert output.lower == 700
+    assert output.upper == 1000
+    assert output.shortfall == 0
+    assert output.additional == 200
+    assert output.conflict == false
+    assert output.expiry == 1100
+}
+
+test "forecast_budget_positive_sunny_day" {
+    let input = forecast_budget_valid_input()
+    input.reserve = 100
+    input.soc = 500
+    input.pv_low = 500
+    input.pv_high = 900
+    input.demand_low = 100
+    input.demand_high = 500
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.lower == 100
+    assert output.upper == 200
+    assert output.shortfall == 0
+    assert output.additional == 0
+    assert output.conflict == false
+}
+
+test "forecast_budget_zero_demand_and_pv_valid" {
+    let input = forecast_budget_valid_input()
+    input.capacity = 500
+    input.reserve = 100
+    input.soc = 200
+    input.pv_low = 0
+    input.pv_high = 0
+    input.demand_low = 0
+    input.demand_high = 0
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.lower == 100
+    assert output.upper == 500
+    assert output.shortfall == 0
+    assert output.additional == 0
+    assert output.conflict == false
+}
+
+test "forecast_budget_max_bounds_shortfall" {
+    let input = forecast_budget_valid_input()
+    input.capacity = 100000000
+    input.reserve = 100000000
+    input.soc = 100000000
+    input.pv_low = 0
+    input.pv_high = 100000000
+    input.demand_low = 0
+    input.demand_high = 100000000
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 3
+    assert output.lower == 100000000
+    assert output.upper == 100000000
+    assert output.shortfall == 100000000
+    assert output.additional == 0
+    assert output.conflict == true
+}
+
+test "forecast_budget_max_bounds_feasible" {
+    let input = forecast_budget_valid_input()
+    input.capacity = 100000000
+    input.reserve = 0
+    input.soc = 0
+    input.pv_low = 0
+    input.pv_high = 0
+    input.demand_low = 0
+    input.demand_high = 100000000
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.lower == 100000000
+    assert output.upper == 100000000
+    assert output.shortfall == 0
+    assert output.additional == 100000000
+    assert output.conflict == false
+}
+
+test "forecast_budget_exact_ttl_edge_denied" {
+    let input = forecast_budget_valid_input()
+    input.capture = 800
+    input.ttl = 200
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_one_second_before_ttl_valid" {
+    let input = forecast_budget_valid_input()
+    input.capture = 801
+    input.ttl = 200
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.expiry == 1001
+}
+
+test "forecast_budget_stale_capture_denied" {
+    let input = forecast_budget_valid_input()
+    input.capture = 500
+    input.ttl = 200
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_future_capture_denied" {
+    let input = forecast_budget_valid_input()
+    input.capture = 1001
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_zero_capture_denied" {
+    let input = forecast_budget_valid_input()
+    input.capture = 0
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_zero_ttl_denied" {
+    let input = forecast_budget_valid_input()
+    input.ttl = 0
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_excessive_ttl_denied" {
+    let input = forecast_budget_valid_input()
+    input.ttl = 86401
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_maximum_ttl_valid" {
+    let input = forecast_budget_valid_input()
+    input.capture = 1
+    input.ttl = 86400
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.expiry == 86401
+}
+
+test "forecast_budget_expiry_overflow_denied" {
+    let input = forecast_budget_valid_input()
+    input.now = 18446744073709551615
+    input.capture = 18446744073709551614
+    input.ttl = 2
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_unverified_source_denied" {
+    let input = forecast_budget_valid_input()
+    input.source_verified = false
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_incomplete_horizon_denied" {
+    let input = forecast_budget_valid_input()
+    input.horizon_complete = false
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_identity_mismatch_denied" {
+    let input = forecast_budget_valid_input()
+    input.identity_match = false
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_clock_mismatch_denied" {
+    let input = forecast_budget_valid_input()
+    input.clock_match = false
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_unverified_capture_denied" {
+    let input = forecast_budget_valid_input()
+    input.capture_verified = false
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_zero_capacity_denied" {
+    let input = forecast_budget_valid_input()
+    input.capacity = 0
+    input.reserve = 0
+    input.soc = 0
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_negative_capacity_denied" {
+    let input = forecast_budget_valid_input()
+    input.capacity = -1
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_oversized_capacity_denied" {
+    let input = forecast_budget_valid_input()
+    input.capacity = 100000001
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_reserve_above_capacity_denied" {
+    let input = forecast_budget_valid_input()
+    input.reserve = 1001
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_negative_reserve_denied" {
+    let input = forecast_budget_valid_input()
+    input.reserve = -1
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_soc_above_capacity_denied" {
+    let input = forecast_budget_valid_input()
+    input.soc = 1001
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_invalid_pv_order_denied" {
+    let input = forecast_budget_valid_input()
+    input.pv_low = 301
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_invalid_demand_order_denied" {
+    let input = forecast_budget_valid_input()
+    input.demand_low = 601
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_negative_canonical_value_denied" {
+    let input = forecast_budget_valid_input()
+    input.pv_low = -1
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_forecast_above_bound_denied" {
+    let input = forecast_budget_valid_input()
+    input.demand_high = 100000001
+    assert forecast_budget_is_denied(forecast_budget_evaluate(input))
+}
+
+test "forecast_budget_soc_below_reserve_valid" {
+    let input = forecast_budget_valid_input()
+    input.reserve = 800
+    input.soc = 100
+    input.demand_low = 50
+    input.demand_high = 100
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.lower == 800
+    assert output.upper == 1000
+    assert output.shortfall == 0
+    assert output.additional == 700
+    assert output.conflict == false
+}
+
+test "forecast_budget_deficit_conflict_and_shortfall" {
+    let input = forecast_budget_valid_input()
+    input.reserve = 800
+    input.soc = 100
+    input.pv_low = 0
+    input.pv_high = 1000
+    input.demand_low = 0
+    input.demand_high = 500
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 3
+    assert output.lower == 1000
+    assert output.upper == 800
+    assert output.shortfall == 300
+    assert output.additional == 900
+    assert output.conflict == true
+}
+
+test "forecast_budget_feasible_reserve_interval_conflict" {
+    let input = forecast_budget_valid_input()
+    input.reserve = 600
+    input.soc = 900
+    input.pv_low = 100
+    input.pv_high = 1000
+    input.demand_low = 0
+    input.demand_high = 300
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 4
+    assert output.lower == 800
+    assert output.upper == 600
+    assert output.shortfall == 0
+    assert output.additional == 0
+    assert output.conflict == true
+}
+
+test "forecast_budget_no_negative_additional" {
+    let input = forecast_budget_valid_input()
+    input.soc = 1000
+    let output = forecast_budget_evaluate(input)
+    assert output.code == 1
+    assert output.lower == 700
+    assert output.additional == 0
+}
+
+test "forecast_budget_denied_outputs_are_canonical_zero" {
+    let input = forecast_budget_valid_input()
+    input.source_verified = false
+    input.soc = -100
+    input.pv_high = 100000001
+    let output = forecast_budget_evaluate(input)
+    assert forecast_budget_is_denied(output)
+}
+
