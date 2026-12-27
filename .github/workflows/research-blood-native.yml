@@ -113,6 +113,7 @@ jobs:
             python3 scripts/check_modbus_loopback.py "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback-tests.txt"
             python3 scripts/check_modbus_multi_loopback.py "$evidence/modbus-loopback" multi | tee "$evidence/modbus-multi-loopback-tests.txt"
             python3 scripts/check_sma_typed_loopback.py "$evidence/modbus-loopback" sma | tee "$evidence/sma-typed-loopback-tests.txt"
+            python3 scripts/check_hems_mcp.py "$evidence/program" blood | tee "$evidence/hems-mcp-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()

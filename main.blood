@@ -221,6 +221,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "sma" { return run_sma_shadow() }
     if mode == "sma-read" { return run_sma_read_shadow() }
     if mode == "idm" { return run_idm_shadow() }
+    if mode == "mcp" {
+        if std.sys.Env.arg(1u64) is .Some(_) {return 2}
+        return run_hems_mcp()
+    }
     let .Some(fresh) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(connected) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -9376,3 +9380,92 @@ let a=hems_scope_rows()
 let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
 let v=hems_bound(s,c,r,a,m)
 assert v.decision.status==1 && v.bindings[0]==31 && v.bindings[1]==32 && v.bindings[2]==33 && v.fences[0]==7 && v.fences[1]==7 && v.fences[2]==7 && v.decision.total_w==6500 && v.decision.total_wh==6100}
+
+// Synthetic MCP fixture only, not a live input source. Actual bound whole-slot policy is invoked.
+priv fn hems_synthetic_preview(scenario:u8)->HemsBoundVerdict {
+    let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+    if scenario==1 {} else if scenario==2 {c.island=true} else if scenario==3 {m[0].captured=900} else if scenario==4 {c.limit_ma[0]=4999} else if scenario==5 {m[0].current_fence=8} else if scenario==6 {s.cutover_clear=false} else {return hems_bound_empty(3)}
+    return hems_bound(s,c,r,a,m)
+}
+
+test "hems preview nominal" {let v=hems_synthetic_preview(1)
+assert v.decision.status==1 && v.decision.total_w==6500 && v.decision.total_wh==6100 && v.generation==3 && v.decision.expires==1090}
+
+test "hems preview island" {let v=hems_synthetic_preview(2)
+assert v.decision.status==2 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.decision.expires==0}
+
+test "hems preview stale" {let v=hems_synthetic_preview(3)
+assert v.decision.status==18 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.decision.expires==0}
+
+test "hems preview overbudget" {let v=hems_synthetic_preview(4)
+assert v.decision.status==11 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.decision.expires==0}
+
+test "hems preview wronglease" {let v=hems_synthetic_preview(5)
+assert v.decision.status==17 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.decision.expires==0}
+
+test "hems preview cutover" {let v=hems_synthetic_preview(6)
+assert v.decision.status==14 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.decision.expires==0}
+
+test "hems preview unknown" {let v=hems_synthetic_preview(7)
+assert v.decision.status==3 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.decision.expires==0}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct HemsPreviewArgs {pub scenario:str}
+priv fn hems_scenario(name:str)->Option<u8> {
+    if name=="nominal" {return .Some(1)}
+    if name=="island" {return .Some(2)}
+    if name=="stale" {return .Some(3)}
+    if name=="over_budget" {return .Some(4)}
+    if name=="wrong_lease" {return .Some(5)}
+    if name=="cutover" {return .Some(6)}
+    return .None
+}
+priv fn hems_preview_text(v:HemsBoundVerdict)->str {
+    let q=v.decision
+    let status=q.status
+    let total_w=q.total_w
+    let total_wh=q.total_wh
+    let p0=q.phase_ma[0]
+    let p1=q.phase_ma[1]
+    let p2=q.phase_ma[2]
+    let dc=q.discretionary_dc_wh
+    let generation=v.generation
+    let expires=q.expires
+    return "{\"status\":${status},\"total_w\":${total_w},\"total_wh\":${total_wh},\"phase_ma\":[${p0},${p1},${p2}],\"discretionary_dc_wh\":${dc},\"generation\":${generation},\"expires\":${expires},\"trusted\":false,\"mode\":\"synthetic_hems_preview\"}"
+}
+priv fn run_hems_mcp()->u8 needs {std.sys.Stdio} {
+    try {
+        let schema=mcp.Schema.parse(r#"{"type":"object","properties":{"scenario":{"type":"string","enum":["nominal","island","stale","over_budget","wrong_lease","cutover"]}},"required":["scenario"],"additionalProperties":false}"#)?
+        let tool=mcp.Tool.new("hems_slot_preview","Read-only preview of a synthetic whole-slot energy policy; no device commands",move schema)
+        let tool=mcp.Tool.with_annotations(move tool,mcp.Tool.Annotations {read_only_hint:.Some(true),destructive_hint:.Some(false),idempotent_hint:.Some(true),open_world_hint:.Some(false)})
+        let catalog=mcp.Catalog.new(tools:[move tool])?
+        let config=mcp.Session.Config {max_message_bytes:4096u64,..mcp.Session.Config.new("evcc-hems-research","0.1.0")}
+        let session=mcp.Session.new(move config,move catalog)?
+        let runner=mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool(call)=>{
+                    let out=if call.name!="hems_slot_preview" {mcp.Tool.Result.error("unknown synthetic tool")} else {
+                        match try call.decode<HemsPreviewArgs>() {
+                            .Ok(args)=>{
+                                match hems_scenario(args.scenario) {
+                                    .Some(s)=>mcp.Tool.Result.text(hems_preview_text(hems_synthetic_preview(s))),
+                                    .None=>mcp.Tool.Result.error("invalid synthetic scenario"),
+                                }
+                            },
+                            .Err(_)=>mcp.Tool.Result.error("invalid synthetic scenario"),
+                        }
+                    }
+                    let _=session.reply_tool(call.id,move out)
+                },
+                _=>(),
+            }
+        }
+        0
+    } catch {mcp.Error { .. }=>1,mcp.stdio.Error { .. }=>1}
+}
