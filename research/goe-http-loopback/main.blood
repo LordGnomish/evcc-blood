@@ -1,0 +1,79 @@
+namespace goe_http_loopback
+
+// Synthetic research process; no configurable URLs or HTTP mutation.
+pub layer FixedLookup: http.HostLookup {
+    fn resolve(host:str)->Vec<str> fails {http.FetchError} {
+        if host=="127.0.0.1" {return ["127.0.0.1"]}
+        fail http.FetchError.NoAddress {host:host.clone()}
+    }
+}
+priv fn validate_response(r:http.ClientResponse)->bool {
+    if r.status!=200 || r.method!=http.Method.Get || r.url!="http://127.0.0.1:18766/api/status?filter=car,err,acu,alw,adi,amp,fwv" || r.body.len()==0 || r.body.len()>1024 {return false}
+    let total=32u64
+    let ct=0u64
+    let cl=0u64
+    let te=0u64
+    let ce=0u64
+    let entries=r.headers.entries()
+    for i in 0u64..entries.len() {
+        let name=std.text.ascii_lower_str(entries[i].name)
+        let raw=entries[i].value.view_of()
+        if total>4096 || raw.len()>4096 || name.len()>4096 {return false}
+        total+=name.len()+raw.len()+4
+        if total>4096 {return false}
+        if name=="content-type" {
+            ct+=1
+            if !raw.eq(b"application/json") {return false}
+        } else if name=="content-length" {
+            cl+=1
+            if raw.len()==0 || raw.len()>4 {return false}
+            let length=0u64
+            for j in 0u64..raw.len() {
+                if raw[j]<48 || raw[j]>57 {return false}
+                length=length*10+raw[j].to_u64()-48
+            }
+            if length!=r.body.len() {return false}
+        } else if name=="transfer-encoding" {
+            te+=1
+            if !raw.eq(b"chunked") {return false}
+        } else if name=="content-encoding" {
+            ce+=1
+            if !raw.eq(b"identity") {return false}
+        }
+    }
+    return ct==1 && ce<=1 && ((cl==1 && te==0)||(cl==0 && te==1))
+}
+priv fn pull()->(goe_http_core.GoeHttpResult,bool) needs { std.sys.Clock, http.Client } {
+    let start=std.sys.Clock.now()
+    if start>18446744073509551615u64 {return (goe_http_core.goe_http_empty(6,0),false)}
+    let deadline=start+200000000u64
+    try {
+        let req=http.ClientRequest.get("http://127.0.0.1:18766/api/status?filter=car,err,acu,alw,adi,amp,fwv").with_timeout(http.ClientTimeout {connect_ms:100,headers_ms:200,total_ms:200,idle_ms:200}).with_max_response_bytes(1024)
+        let resp=http.Client.execute(req)?
+        let finish=std.sys.Clock.now()
+        if finish<start || finish>=deadline || !validate_response(resp) {return (goe_http_core.goe_http_empty(6,0),false)}
+        let v=goe_http_core.goe_http_parse(resp.body.view_of(),"60.4",true,true,true)
+        let end=std.sys.Clock.now()
+        if end<finish || end>=deadline {return (goe_http_core.goe_http_empty(6,0),false)}
+        return (v,true)
+    } catch {_ => (goe_http_core.goe_http_empty(6,0),false)}
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Stdio} {
+    if std.sys.Env.arg(0u64) is .Some(_) {return 2}
+    let (v,ok)=provide {
+        FixedLookup, std.sys.Net.Live, std.sys.Clock.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty,
+        http.ClientFetch(http.ClientFetchConfig {allow_http:true,allow_private_ips:true})
+    } {pull()}
+    let code=v.code
+    let car=v.car
+    let allow=v.allow
+    let amps=v.allowed_amps
+    let requested=v.requested_amps
+    let adapter=v.adapter_16a
+    let err=v.reported_error
+    let transport=if ok {"true"} else {"false"}
+    try {
+        std.sys.Stdio.write_out("{\"code\":${code},\"car\":${car},\"allow\":${allow},\"allowed_amps\":${amps},\"requested_amps\":${requested},\"adapter_16a\":${adapter},\"reported_error\":${err},\"measured\":false,\"trusted\":false,\"transport_ok\":${transport}}\n")?
+        0
+    } catch {std.sys.IoError {..}=>3}
+}
