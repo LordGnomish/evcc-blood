@@ -9869,3 +9869,1229 @@ test "tesla bound limit_not_integer_percent" {
     let r=tesla_bound_read(x)
     assert r.code==5 && r.source==0 && r.vehicle==0 && r.binding==0 && r.profile==0 && r.seq==0 && r.expires==0 && r.soc==0 && !r.total_known && r.total==0 && !r.limit_known && r.limit==0 && r.reserve_deficit==0
 }
+
+// EV-only inert adapter-to-whole-slot bridge. Original HEMS scope, plan, rows and
+// writer lease are passed unchanged. Reported allowance never supplies measured
+// current or W/Wh: independently attested meter and conservative envelope required.
+// Tesla original capture milliseconds mapped exactly to HEMS seconds using the
+// externally attested clock domain. No charge command or actual device access.
+@derive(Copy)
+struct EvReadBinding {generation:u64,digest:[u64;4],plan:u64,snapshot:u64,lease:u64,clock:u64,expected_pair:u64,observed_pair:u64,paired_charger:u64,paired_vehicle:u64,expected_vehicle:u64,expected_tesla_source:u64,expected_tesla_binding:u64,expected_tesla_scope:u64,expected_tesla_kind:u8,charger:u64,charger_binding:u64,charger_profile:u64,charger_profile_revision:u64,goe_capture:u64,meter_capture:u64,pair_capture:u64,meter_charger:u64,meter_binding:u64,meter_mask:u8,meter_ma:[u64;3],max_skew:u64,goe_identity:bool,goe_profile:bool,pair_verified:bool,meter_verified:bool,envelope_verified:bool,amp_semantics_verified:bool}
+priv fn ev_adapter_to_slot(s:HemsConfigScope,c:HemsContext,r:[HemsLoad;3],a:[HemsBinding;3],m:[HemsMirror;3],e:EvReadBinding,g:goe_http_core.GoeHttpFields,t:TeslaBoundInput)->HemsBoundVerdict {
+    if r[0].present || !r[1].present || r[2].present || e.generation!=s.generation || !hems_digest_eq(e.digest,s.digest) || e.plan!=c.plan || e.snapshot!=c.snapshot || e.lease!=c.lease || e.clock==0 || e.max_skew>5 {return hems_bound_empty(20)
+}
+    let row=a[1]
+let mirror=m[1]
+let load=r[1]
+
+    if !e.pair_verified || e.expected_pair==0 || e.observed_pair!=e.expected_pair || e.paired_charger!=row.physical || e.paired_vehicle!=e.expected_vehicle || e.expected_vehicle==0 || e.expected_tesla_source==0 || e.expected_tesla_binding==0 || e.expected_tesla_scope==0 || t.expected_vehicle!=e.expected_vehicle || t.expected_source!=e.expected_tesla_source || t.expected_binding!=e.expected_tesla_binding || t.expected_scope!=e.expected_tesla_scope || t.expected_kind!=e.expected_tesla_kind || e.charger!=row.physical || e.charger_binding!=row.binding || e.charger_profile!=row.profile || e.charger_profile_revision!=row.profile_revision || e.meter_charger!=row.physical || e.meter_binding!=row.binding {return hems_bound_empty(21)
+}
+    if row.ttl==0 || row.ttl>86400 || c.now>18446744073709551u64 || e.goe_capture!=mirror.captured || e.goe_capture>c.now || e.meter_capture>c.now || e.pair_capture>c.now || c.now-e.goe_capture>=row.ttl || c.now-e.meter_capture>=row.ttl || c.now-e.pair_capture>=row.ttl || t.expected_clock!=e.clock || t.clock!=e.clock || t.now!=c.now*1000 {return hems_bound_empty(23)
+}
+    if t.captured>t.now {return hems_bound_empty(23)
+}
+    let captures=[t.captured,e.goe_capture*1000,e.meter_capture*1000,e.pair_capture*1000]
+
+    let low= captures[0]
+let high= captures[0]
+
+    for i in 1u64..4u64 {if captures[i]<low {low=captures[i]}
+if captures[i]>high {high=captures[i]}}
+    if high-low>e.max_skew*1000 {return hems_bound_empty(23)
+}
+    let charger=goe_http_core.goe_http_gate(g,e.goe_identity,e.goe_profile,true)
+
+    let vehicle=tesla_bound_read(t)
+
+    if charger.code!=0 || charger.allow!=1 || (charger.car!=2 && charger.car!=3) || vehicle.code!=1 || !vehicle.limit_known || vehicle.soc>=vehicle.limit {return hems_bound_empty(22)
+}
+    let ev_expiry=vehicle.expires/1000
+
+    if ev_expiry<=c.now {return hems_bound_empty(23)
+}
+    if !e.meter_verified || !e.envelope_verified || !e.amp_semantics_verified || e.meter_mask!=row.phases || row.phases==0 || row.phases>7 || load.mask!=row.phases {return hems_bound_empty(24)
+}
+    let allowed=charger.allowed_amps.to_u64()*1000
+
+    for i in 0u64..3u64 {let bit:u8=if i==0 {1} else if i==1 {2} else {4}
+if (row.phases&bit)==0 {if e.meter_ma[i]!=0 {return hems_bound_empty(24)}} else {if load.ma[i]>allowed || e.meter_ma[i]>load.ma[i] {return hems_bound_empty(24)}}}
+    let v= hems_bound(s,c,r,a,m)
+
+    if v.decision.status!=1 {return v
+}
+    if ev_expiry<v.decision.expires {v.decision.expires=ev_expiry
+}
+    let meter_exp=e.meter_capture+row.ttl
+let pair_exp=e.pair_capture+row.ttl
+
+    if meter_exp<v.decision.expires {v.decision.expires=meter_exp
+}
+    if pair_exp<v.decision.expires {v.decision.expires=pair_exp
+}
+    return v
+
+}
+priv fn ev_bridge_binding()->EvReadBinding {return EvReadBinding {generation:3,digest:[1,2,3,4],plan:1,snapshot:2,lease:4,clock:10,expected_pair:77,observed_pair:77,paired_charger:11,paired_vehicle:7,expected_vehicle:7,expected_tesla_source:42,expected_tesla_binding:3,expected_tesla_scope:8,expected_tesla_kind:1,charger:11,charger_binding:32,charger_profile:2,charger_profile_revision:1,goe_capture:990,meter_capture:991,pair_capture:990,meter_charger:11,meter_binding:32,meter_mask:2,meter_ma:[0,3000,0],max_skew:5,goe_identity:true,goe_profile:true,pair_verified:true,meter_verified:true,envelope_verified:true,amp_semantics_verified:true}}
+priv fn ev_bridge_tesla()->TeslaBoundInput {return TeslaBoundInput {expected_source:42,expected_vehicle:7,expected_binding:3,expected_scope:8,expected_profile:1,expected_clock:10,expected_kind:1,source:42,vehicle:7,binding:3,scope:8,profile:1,clock:10,kind:1,seq:22,prior_seq:21,now:1000000,captured:990000,received:995000,ttl:100000,identity_verified:true,capture_attested:true,unique_claims:true,soc_known:true,soc:6000,total_known:true,total:9000,limit_known:true,limit:8000,reserve:2000}}
+priv fn ev_bridge_goe()->goe_http_core.GoeHttpFields {return goe_http_core.GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:1,requested:32}}
+
+test "ev bridge nominal" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge waiting" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.car=3
+    e.meter_ma=[0,0,0]
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge limit_at_100" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.limit=10000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge low_soc_still_valid" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.soc=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge earlier_tesla_expiry" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.ttl=50001
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1040 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge skew_exact" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.captured=986000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1086 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge separate_meter_zero" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_ma=[0,0,0]
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7 && v.digest[0]==1
+}
+
+test "ev bridge ev_absent" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    r[1]=absent_load()
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge heat_also_present" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    r[0].present=true
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge unknown_scope" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.digest=[4,3,2,1]
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge generation" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.generation=4
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge snapshot" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.snapshot=3
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge plan" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.plan=8
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge lease" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.lease=8
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge clock_missing" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.clock=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge bad_skew_policy" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.max_skew=6
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==20 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_current_pair" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.observed_pair=78
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge zero_pair" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.expected_pair=0
+    e.observed_pair=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge unverified_pair" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.pair_verified=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_paired_charger" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.paired_charger=10
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_paired_vehicle" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.paired_vehicle=8
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_tesla_vehicle" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.vehicle=8
+    t.expected_vehicle=8
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_tesla_source" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.source=43
+    t.expected_source=43
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_tesla_binding" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.binding=4
+    t.expected_binding=4
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_tesla_scope" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.scope=9
+    t.expected_scope=9
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_tesla_kind" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.kind=2
+    t.expected_kind=2
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_goe_charger" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.charger=12
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_goe_profile" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.charger_profile=3
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_goe_profile_revision" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.charger_profile_revision=2
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_goe_binding" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.charger_binding=31
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_meter_charger" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_charger=12
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_meter_binding" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_binding=31
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==21 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_unverified" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.goe_identity=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_firmware" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.version_match=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_fault" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.error=1
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_disallowed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.alw=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_idle" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.car=1
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_complete" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.car=4
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge tesla_soc_missing" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.soc_known=false
+    t.soc=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge tesla_limit_unknown" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.limit_known=false
+    t.limit=0
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge tesla_limit_reached" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.soc=8000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge tesla_limit_exceeded" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.soc=9000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge tesla_capture_unverified" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.capture_attested=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==22 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge goe_mirror_mismatch" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    m[1].captured=989
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge meter_future" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_capture=1001
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge pair_stale" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.pair_capture=900
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge samples_nonsimultaneous" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.captured=985000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge clock_unit_mismatch" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.now=1000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge wrong_clock_domain" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.clock=11
+    t.expected_clock=11
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge expiry_subsecond_floor" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.ttl=10001
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==23 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge meter_unverified" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_verified=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge phase_semantics_unknown" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.amp_semantics_verified=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge envelope_unverified" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.envelope_verified=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge meter_wrong_phase" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_mask=1
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge meter_hidden_unused_phase" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_ma=[1,3000,0]
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge measured_over_envelope" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_ma=[0,4001,0]
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge reported_allow_below_plan" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    g.allowed=3
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge plan_phase_exceeds_allowed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    r[1].ma=[0,17000,0]
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==24 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge actual_hems_island" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    c.island=true
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==2 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge actual_hems_over_budget" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    c.limit_w=2000
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==9 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge actual_hems_phase_limit" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    c.limit_ma[1]=5999
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==11 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge actual_hems_bad_fence" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    m[1].current_fence=8
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==17 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge actual_hems_cutover" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    s.cutover_clear=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==14 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
+
+test "ev bridge actual_hems_bad_lease" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    c.single_writer=false
+    let v=ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    assert v.decision.status==5 && v.decision.expires==0 && v.decision.total_w==0 && v.decision.total_wh==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0 && v.digest[0]==0
+}
