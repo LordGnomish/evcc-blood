@@ -12587,3 +12587,352 @@ test "chronological_budget_test_surplus_cannot_offset_later_shortage" {
     assert chronological_budget_is_infeasible(x, 2)
 }
 
+
+
+// Pure chronological reserve horizon matching the Rattle synthetic contract.
+// Normalized battery-side energy only; no physical action, rate or within-slot guarantee.
+@derive(Copy) struct ReserveHorizonInput {
+    n: u64,
+    expected_start: u64, expected_end: u64,
+    expected_source: u64, actual_source: u64, expected_revision: u64, actual_revision: u64,
+    expected_clock: u64, actual_clock: u64, expected_epoch: u64, actual_epoch: u64,
+    capture_verified: bool, now: u64, capture: u64, ttl: u64,
+    capacity: u64, reserve_floor: u64, initial_soc: u64, soc_verified: bool,
+    start: [u64; 192],
+    end: [u64; 192],
+    duration: [u64; 192],
+    pv: [u64; 192],
+    demand: [u64; 192],
+    complete: [bool; 192],
+    verified: [bool; 192],
+    has_pv: [bool; 192],
+    has_demand: [bool; 192]
+}
+@derive(Copy) struct ReserveHorizonOutput {
+    code: u8, start_required: u64, additional: u64, expiry: u64, suffix_index: u64
+}
+priv fn reserve_horizon_invalid() -> ReserveHorizonOutput {
+    return ReserveHorizonOutput { code: 2, start_required: 0, additional: 0, expiry: 0, suffix_index: 0 }
+}
+priv fn reserve_horizon_evaluate(x: ReserveHorizonInput) -> ReserveHorizonOutput {
+    let bad = reserve_horizon_invalid()
+    if x.n == 0 || x.n > 192 || x.expected_start == 0 || x.expected_end < x.expected_start { return bad }
+    if x.capacity == 0 || x.capacity > 100000000 || x.reserve_floor > x.capacity || x.initial_soc > x.capacity || !x.soc_verified { return bad }
+    if x.expected_source == 0 || x.expected_source != x.actual_source || x.expected_revision == 0 || x.expected_revision != x.actual_revision || x.expected_clock == 0 || x.expected_clock != x.actual_clock || x.expected_epoch == 0 || x.expected_epoch != x.actual_epoch { return bad }
+    if !x.capture_verified || x.capture == 0 || x.capture > x.now || x.ttl == 0 || x.ttl > 86400 { return bad }
+    if x.capture > 18446744073709551615u64 - x.ttl { return bad }
+    let expiry = x.capture + x.ttl
+    if x.now >= expiry { return bad }
+    let elapsed = x.expected_end - x.expected_start
+    if elapsed < 86400 || elapsed > 172800 { return bad }
+    let cursor = x.expected_start
+    let duration_sum: u64 = 0
+    for i in 0..192u64 {
+        if i < x.n {
+            if !x.complete[i] || !x.verified[i] || !x.has_pv[i] || !x.has_demand[i] { return bad }
+            if x.pv[i] > 100000000 || x.demand[i] > 100000000 { return bad }
+            let d = x.duration[i]
+            if (d != 900 && d != 1800 && d != 3600) || x.start[i] != cursor { return bad }
+            if x.start[i] > 18446744073709551615u64 - d { return bad }
+            if x.end[i] != x.start[i] + d { return bad }
+            if duration_sum > 18446744073709551615u64 - d { return bad }
+            duration_sum = duration_sum + d
+            cursor = x.end[i]
+        } else {
+            if x.start[i] != 0 || x.end[i] != 0 || x.duration[i] != 0 || x.pv[i] != 0 || x.demand[i] != 0 || x.complete[i] || x.verified[i] || x.has_pv[i] || x.has_demand[i] { return bad }
+        }
+    }
+    if cursor != x.expected_end || duration_sum != elapsed { return bad }
+    let next = x.reserve_floor
+    for offset in 0..192u64 {
+        if offset < x.n {
+            let k = x.n - 1 - offset
+            if k >= 192 { return bad }
+            if next > 18446744073709551615u64 - x.demand[k] { return bad }
+            let gross = next + x.demand[k]
+            let net: u64 = 0
+            if gross >= x.pv[k] { net = gross - x.pv[k] }
+            let need = net
+            if need < x.reserve_floor { need = x.reserve_floor }
+            if need > x.capacity { return ReserveHorizonOutput { code: 3, start_required: 0, additional: 0, expiry: 0, suffix_index: k + 1 } }
+            next = need
+        }
+    }
+    let additional: u64 = 0
+    if next >= x.initial_soc { additional = next - x.initial_soc }
+    return ReserveHorizonOutput { code: 1, start_required: next, additional: additional, expiry: expiry, suffix_index: 0 }
+}
+priv fn reserve_horizon_synthetic(n: u64, duration: u64) -> ReserveHorizonInput {
+    let x = ReserveHorizonInput {
+        n: n, expected_start: 1700000000, expected_end: 1700000000,
+        expected_source: 42, actual_source: 42, expected_revision: 7, actual_revision: 7,
+        expected_clock: 1, actual_clock: 1, expected_epoch: 2, actual_epoch: 2,
+        capture_verified: true, now: 1700000000, capture: 1699999000, ttl: 7200,
+        capacity: 100, reserve_floor: 0, initial_soc: 0, soc_verified: true,
+        start: [0u64; 192],
+        end: [0u64; 192],
+        duration: [0u64; 192],
+        pv: [0u64; 192],
+        demand: [0u64; 192],
+        complete: [false; 192],
+        verified: [false; 192],
+        has_pv: [false; 192],
+        has_demand: [false; 192]
+    }
+    let cursor: u64 = 1700000000
+    for i in 0..192u64 {
+        if i < n {
+            if cursor > 18446744073709551615u64 - duration {
+                x.n = 0
+                return x
+            }
+            x.start[i] = cursor
+            x.end[i] = cursor + duration
+            x.duration[i] = duration
+            x.complete[i] = true
+            x.verified[i] = true
+            x.has_pv[i] = true
+            x.has_demand[i] = true
+            cursor = x.end[i]
+        }
+    }
+    x.expected_end = cursor
+    return x
+}
+priv fn reserve_horizon_mixed() -> ReserveHorizonInput {
+    let x = reserve_horizon_synthetic(48, 900)
+    let cursor: u64 = 1700000000
+    for i in 0..48u64 {
+        let d: u64 = 900
+        if i < 12 { d = 3600 } else if i < 24 { d = 1800 }
+        x.start[i] = cursor
+        x.end[i] = cursor + d
+        x.duration[i] = d
+        cursor = x.end[i]
+    }
+    x.expected_end = cursor
+    return x
+}
+priv fn reserve_horizon_valid(x: ReserveHorizonInput, required: u64, additional: u64) -> bool {
+    let y = reserve_horizon_evaluate(x)
+    return y.code == 1 && y.start_required == required && y.additional == additional && y.expiry == 1700006200 && y.suffix_index == 0
+}
+priv fn reserve_horizon_denied(x: ReserveHorizonInput) -> bool {
+    let y = reserve_horizon_evaluate(x)
+    return y.code == 2 && y.start_required == 0 && y.additional == 0 && y.expiry == 0 && y.suffix_index == 0
+}
+
+test "reserve_horizon_valid_96_900" {
+    assert reserve_horizon_valid(reserve_horizon_synthetic(96, 900), 0, 0)
+}
+
+test "reserve_horizon_valid_192_900" {
+    assert reserve_horizon_valid(reserve_horizon_synthetic(192, 900), 0, 0)
+}
+
+test "reserve_horizon_valid_24_3600" {
+    assert reserve_horizon_valid(reserve_horizon_synthetic(24, 3600), 0, 0)
+}
+
+test "reserve_horizon_valid_48_3600" {
+    assert reserve_horizon_valid(reserve_horizon_synthetic(48, 3600), 0, 0)
+}
+
+test "reserve_horizon_valid_mixed" {
+    assert reserve_horizon_valid(reserve_horizon_mixed(), 0, 0)
+}
+
+test "reserve_horizon_exact_final_bound" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capacity = 9
+    x.reserve_floor = 2
+    x.initial_soc = 4
+    x.demand[23] = 7
+    assert reserve_horizon_valid(x, 9, 5)
+}
+
+test "reserve_horizon_gap" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.start[1] = 1700003601
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_overlap" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.start[1] = 1700003599
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_too_many" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.n = 193
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_dirty_tail" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.pv[24] = 1
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_provenance" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.actual_source = 43
+    assert reserve_horizon_denied(x)
+    x.actual_source = 42
+    x.actual_revision = 8
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_ttl_expired" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.now = 1700006200
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_expiry_overflow" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capture = 18446744073709551615u64
+    x.now = x.capture
+    x.ttl = 1
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_duration" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.duration[0] = 901
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_missing_measurement" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.has_pv[7] = false
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_zero_n" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.n = 0
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_floor_every_boundary" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capacity = 10
+    x.reserve_floor = 5
+    x.initial_soc = 2
+    for i in 0..24u64 { x.pv[i] = 3 }
+    assert reserve_horizon_valid(x, 5, 3)
+}
+
+test "reserve_horizon_chronology" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capacity = 20
+    x.demand[0] = 10
+    x.pv[1] = 10
+    assert reserve_horizon_valid(x, 10, 10)
+    x.demand[0] = 0
+    x.pv[0] = 10
+    x.pv[1] = 0
+    x.demand[1] = 10
+    assert reserve_horizon_valid(x, 0, 0)
+}
+
+test "reserve_horizon_capacity_suffix" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capacity = 5
+    x.demand[5] = 6
+    let y = reserve_horizon_evaluate(x)
+    assert y.code == 3
+    assert y.suffix_index == 6
+    assert y.start_required == 0
+    assert y.additional == 0
+    assert y.expiry == 0
+}
+
+test "reserve_horizon_invalid_zeroed" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.reserve_floor = 4
+    x.demand[0] = 9
+    x.actual_revision = 999
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_zero_source" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.expected_source = 0
+    x.actual_source = 0
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_clock_mismatch" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.actual_clock = 9
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_epoch_mismatch" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.actual_epoch = 9
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_zero_ttl" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.ttl = 0
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_oversized_ttl" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.ttl = 86401
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_zero_capture" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capture = 0
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_unverified_soc" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.soc_verified = false
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_soc_above_capacity" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.initial_soc = 101
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_reserve_above_capacity" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.reserve_floor = 101
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_zero_capacity" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.capacity = 0
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_slot_incomplete" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.complete[4] = false
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_slot_unverified" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.verified[4] = false
+    assert reserve_horizon_denied(x)
+}
+
+test "reserve_horizon_wrong_end" {
+    let x = reserve_horizon_synthetic(24, 3600)
+    x.expected_end = 1700086399
+    assert reserve_horizon_denied(x)
+}
