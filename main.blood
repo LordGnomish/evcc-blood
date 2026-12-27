@@ -9384,7 +9384,7 @@ assert v.decision.status==1 && v.bindings[0]==31 && v.bindings[1]==32 && v.bindi
 
 // Synthetic MCP fixture only, not a live input source. Actual bound whole-slot policy is invoked.
 priv fn hems_synthetic_preview(scenario:u8)->HemsBoundVerdict {
-    if scenario>=10 && scenario<=17 {return ev_bridge_preview(scenario)}
+    if scenario>=10 && scenario<=19 {return ev_bridge_preview(scenario)}
     let s=hems_scope_fixture()
 let c=test_hems()
 let r=hems_adjust_loads()
@@ -9433,6 +9433,8 @@ priv fn hems_scenario(name:str)->Option<u8> {
     if name=="ev_island" {return .Some(15)}
     if name=="ev_unsafe_phase" {return .Some(16)}
     if name=="ev_over_budget" {return .Some(17)}
+    if name=="ev_receipt_mismatch" {return .Some(18)}
+    if name=="ev_pair_epoch" {return .Some(19)}
     return .None
 }
 priv fn hems_preview_text(v:HemsBoundVerdict)->str {
@@ -9450,7 +9452,7 @@ priv fn hems_preview_text(v:HemsBoundVerdict)->str {
 }
 priv fn run_hems_mcp()->u8 needs {std.sys.Stdio} {
     try {
-        let schema=mcp.Schema.parse(r#"{"type":"object","properties":{"scenario":{"type":"string","enum":["nominal","island","stale","over_budget","wrong_lease","cutover","ev_nominal","ev_wrong_pair","ev_no_meter","ev_stale","ev_limit","ev_island","ev_unsafe_phase","ev_over_budget"]}},"required":["scenario"],"additionalProperties":false}"#)?
+        let schema=mcp.Schema.parse(r#"{"type":"object","properties":{"scenario":{"type":"string","enum":["nominal","island","stale","over_budget","wrong_lease","cutover","ev_nominal","ev_wrong_pair","ev_no_meter","ev_stale","ev_limit","ev_island","ev_unsafe_phase","ev_over_budget","ev_receipt_mismatch","ev_pair_epoch"]}},"required":["scenario"],"additionalProperties":false}"#)?
         let tool=mcp.Tool.new("hems_slot_preview","Read-only preview of a synthetic whole-slot energy policy; no device commands",move schema)
         let tool=mcp.Tool.with_annotations(move tool,mcp.Tool.Annotations {read_only_hint:.Some(true),destructive_hint:.Some(false),idempotent_hint:.Some(true),open_world_hint:.Some(false)})
         let catalog=mcp.Catalog.new(tools:[move tool])?
@@ -11120,13 +11122,16 @@ priv fn ev_bridge_preview(scenario:u8)->HemsBoundVerdict {
     let e=ev_bridge_binding()
     let g=ev_bridge_goe()
     let t=ev_bridge_tesla()
-    if scenario==10 {} else if scenario==11 {e.observed_pair=78} else if scenario==12 {e.meter_verified=false} else if scenario==13 {t.captured=985000} else if scenario==14 {t.soc=8000} else if scenario==15 {c.island=true} else if scenario==16 {e.meter_ma=[1,3000,0]} else if scenario==17 {c.limit_w=2000} else {return hems_bound_empty(3)}
-    return ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+    if scenario==10 {} else if scenario==11 {e.observed_pair=78} else if scenario==12 {e.meter_verified=false} else if scenario==13 {t.captured=985000} else if scenario==14 {t.soc=8000} else if scenario==15 {c.island=true} else if scenario==16 {e.meter_ma=[1,3000,0]} else if scenario==17 {c.limit_w=2000} else if scenario==18 || scenario==19 {} else {return hems_bound_empty(3)}
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let epoch=7u64
+    if scenario==18 {proof.goe.allowed=12} else if scenario==19 {epoch=8}
+    return ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,81,epoch,30).proposal
 }
 
 test "hems mcp ev_nominal" {
     let v=hems_synthetic_preview(10)
-    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1090 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7
+    assert v.decision.status==1 && v.decision.total_w==2500 && v.decision.total_wh==2100 && v.decision.phase_ma[1]==6000 && v.decision.expires==1020 && v.generation==3 && v.bindings[1]==32 && v.fences[1]==7
 }
 
 test "hems mcp ev_wrong_pair" {
@@ -11163,3 +11168,726 @@ test "hems mcp ev_over_budget" {
     let v=hems_synthetic_preview(17)
     assert v.decision.status==9 && v.decision.expires==0 && v.decision.total_w==0 && v.generation==0 && v.bindings[1]==0 && v.fences[1]==0
 }
+
+// Independent, exact typed observation receipt model. External verification is
+// deliberately explicit; this is not cryptographic receipt authentication or the
+// target-side compare-and-consume transaction. No live permission or writes.
+@derive(Copy)
+struct EvObservationReceipt {verified:bool,id:u64,pair_epoch:u64,binding:EvReadBinding,goe:goe_http_core.GoeHttpFields,tesla:TeslaBoundInput,load:HemsLoad,row:HemsBinding,mirror:HemsMirror}
+@derive(Copy)
+struct EvReceiptBoundVerdict {proposal:HemsBoundVerdict,receipt:u64,pair:u64,pair_epoch:u64,vehicle:u64,source:u64,tesla_binding:u64,charger_binding:u64,revision:u64,snapshot:u64}
+priv fn ev_binding_eq(a:EvReadBinding,b:EvReadBinding)->bool {return a.generation==b.generation && hems_digest_eq(a.digest,b.digest) && a.plan==b.plan && a.snapshot==b.snapshot && a.lease==b.lease && a.clock==b.clock && a.expected_pair==b.expected_pair && a.observed_pair==b.observed_pair && a.paired_charger==b.paired_charger && a.paired_vehicle==b.paired_vehicle && a.expected_vehicle==b.expected_vehicle && a.expected_tesla_source==b.expected_tesla_source && a.expected_tesla_binding==b.expected_tesla_binding && a.expected_tesla_scope==b.expected_tesla_scope && a.expected_tesla_kind==b.expected_tesla_kind && a.charger==b.charger && a.charger_binding==b.charger_binding && a.charger_profile==b.charger_profile && a.charger_profile_revision==b.charger_profile_revision && a.goe_capture==b.goe_capture && a.meter_capture==b.meter_capture && a.pair_capture==b.pair_capture && a.meter_charger==b.meter_charger && a.meter_binding==b.meter_binding && a.meter_mask==b.meter_mask && a.meter_ma[0]==b.meter_ma[0] && a.meter_ma[1]==b.meter_ma[1] && a.meter_ma[2]==b.meter_ma[2] && a.max_skew==b.max_skew && a.goe_identity==b.goe_identity && a.goe_profile==b.goe_profile && a.pair_verified==b.pair_verified && a.meter_verified==b.meter_verified && a.envelope_verified==b.envelope_verified && a.amp_semantics_verified==b.amp_semantics_verified}
+priv fn ev_goe_eq(a:goe_http_core.GoeHttpFields,b:goe_http_core.GoeHttpFields)->bool {return a.shape==b.shape && a.version_match==b.version_match && a.car_known==b.car_known && a.error_known==b.error_known && a.allowed_known==b.allowed_known && a.car==b.car && a.error==b.error && a.allowed==b.allowed && a.alw==b.alw && a.adi==b.adi && a.requested==b.requested}
+priv fn ev_tesla_eq(a:TeslaBoundInput,b:TeslaBoundInput)->bool {return a.expected_source==b.expected_source && a.expected_vehicle==b.expected_vehicle && a.expected_binding==b.expected_binding && a.expected_scope==b.expected_scope && a.expected_profile==b.expected_profile && a.expected_clock==b.expected_clock && a.expected_kind==b.expected_kind && a.source==b.source && a.vehicle==b.vehicle && a.binding==b.binding && a.scope==b.scope && a.profile==b.profile && a.clock==b.clock && a.kind==b.kind && a.seq==b.seq && a.prior_seq==b.prior_seq && a.now==b.now && a.captured==b.captured && a.received==b.received && a.ttl==b.ttl && a.identity_verified==b.identity_verified && a.capture_attested==b.capture_attested && a.unique_claims==b.unique_claims && a.soc_known==b.soc_known && a.soc==b.soc && a.total_known==b.total_known && a.total==b.total && a.limit_known==b.limit_known && a.limit==b.limit && a.reserve==b.reserve}
+priv fn ev_load_eq(a:HemsLoad,b:HemsLoad)->bool {return a.present==b.present && a.verified==b.verified && a.identity==b.identity && a.expected_identity==b.expected_identity && a.profile==b.profile && a.expected_profile==b.expected_profile && a.enabled==b.enabled && a.firmware_safe==b.firmware_safe && a.mask==b.mask && a.expected_mask==b.expected_mask && a.peak_w==b.peak_w && a.energy_wh==b.energy_wh && a.ma[0]==b.ma[0] && a.ma[1]==b.ma[1] && a.ma[2]==b.ma[2] && a.source_verified==b.source_verified && a.battery_possible==b.battery_possible && a.dc_wh==b.dc_wh}
+priv fn ev_mirror_eq(a:HemsMirror,b:HemsMirror)->bool {return hems_row_eq(a.row,b.row) && a.generation==b.generation && hems_digest_eq(a.digest,b.digest) && a.plan==b.plan && a.snapshot==b.snapshot && a.lease==b.lease && a.lease_fence==b.lease_fence && a.current_fence==b.current_fence && a.lease_until==b.lease_until && a.captured==b.captured && a.observed_mask==b.observed_mask && a.verified==b.verified && a.lease_verified==b.lease_verified}
+priv fn ev_receipt_empty(v:HemsBoundVerdict)->EvReceiptBoundVerdict {return EvReceiptBoundVerdict {proposal:v,receipt:0,pair:0,pair_epoch:0,vehicle:0,source:0,tesla_binding:0,charger_binding:0,revision:0,snapshot:0}}
+priv fn ev_adapter_to_slot_receipt(s:HemsConfigScope,c:HemsContext,r:[HemsLoad;3],a:[HemsBinding;3],m:[HemsMirror;3],e:EvReadBinding,g:goe_http_core.GoeHttpFields,t:TeslaBoundInput,proof:EvObservationReceipt,expected_receipt:u64,current_pair_epoch:u64,max_age:u64)->EvReceiptBoundVerdict {
+    if !proof.verified || expected_receipt==0 || proof.id!=expected_receipt || !ev_binding_eq(e,proof.binding) || !ev_goe_eq(g,proof.goe) || !ev_tesla_eq(t,proof.tesla) || !ev_load_eq(r[1],proof.load) || !hems_row_eq(a[1],proof.row) || !ev_mirror_eq(m[1],proof.mirror) {return ev_receipt_empty(hems_bound_empty(25))
+}
+    if current_pair_epoch==0 || proof.pair_epoch!=current_pair_epoch || max_age==0 || max_age>30 || c.now>18446744073709551u64 || e.goe_capture>c.now || e.meter_capture>c.now || e.pair_capture>c.now || t.now!=c.now*1000 || t.captured>t.now {return ev_receipt_empty(hems_bound_empty(26))
+}
+    let captures=[t.captured,e.goe_capture*1000,e.meter_capture*1000,e.pair_capture*1000]
+
+    let earliest= captures[0]
+
+    for i in 1u64..4u64 {if captures[i]<earliest {earliest=captures[i]}}
+    let age_ms=max_age*1000
+
+    if t.now-earliest>=age_ms || earliest>18446744073709551615u64-age_ms {return ev_receipt_empty(hems_bound_empty(26))
+}
+    let expiry=(earliest+age_ms)/1000
+
+    if expiry<=c.now {return ev_receipt_empty(hems_bound_empty(26))
+}
+    let v= ev_adapter_to_slot(s,c,r,a,m,e,g,t)
+
+    if v.decision.status!=1 {return ev_receipt_empty(v)
+}
+    if expiry<v.decision.expires {v.decision.expires=expiry
+}
+    return EvReceiptBoundVerdict {proposal:v,receipt:proof.id,pair:e.expected_pair,pair_epoch:current_pair_epoch,vehicle:t.vehicle,source:t.source,tesla_binding:t.binding,charger_binding:e.charger_binding,revision:t.seq,snapshot:c.snapshot}
+
+}
+priv fn ev_receipt_fixture(e:EvReadBinding,g:goe_http_core.GoeHttpFields,t:TeslaBoundInput,r:HemsLoad,a:HemsBinding,m:HemsMirror)->EvObservationReceipt {return EvObservationReceipt {verified:true,id:81,pair_epoch:7,binding:e,goe:g,tesla:t,load:r,row:a,mirror:m}}
+
+test "ev receipt nominal" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==1 && v.proposal.decision.expires==1020 && v.proposal.decision.total_w==2500 && v.receipt==81 && v.pair==77 && v.pair_epoch==7 && v.vehicle==7 && v.source==42 && v.tesla_binding==3 && v.charger_binding==32 && v.revision==22 && v.snapshot==2
+}
+
+test "ev receipt min_tesla_fractional_age" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.captured=989999
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==1 && v.proposal.decision.expires==1019 && v.proposal.decision.total_w==2500 && v.receipt==81 && v.pair==77 && v.pair_epoch==7 && v.vehicle==7 && v.source==42 && v.tesla_binding==3 && v.charger_binding==32 && v.revision==22 && v.snapshot==2
+}
+
+test "ev receipt exact_older_edge" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.captured=970001
+    t.received=975000
+    e.goe_capture=971
+    e.meter_capture=971
+    e.pair_capture=971
+    m[1].captured=971
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt old_coherent" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.captured=940000
+    t.received=945000
+    e.goe_capture=940
+    e.meter_capture=940
+    e.pair_capture=940
+    m[1].captured=940
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt exact_age_expiry" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.captured=970000
+    t.received=975000
+    e.goe_capture=970
+    e.meter_capture=970
+    e.pair_capture=970
+    m[1].captured=970
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt zero_age" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    age=0
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt age_policy_too_high" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    age=31
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt age_policy_tighter" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    age=15
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==1 && v.proposal.decision.expires==1005 && v.proposal.decision.total_w==2500 && v.receipt==81 && v.pair==77 && v.pair_epoch==7 && v.vehicle==7 && v.source==42 && v.tesla_binding==3 && v.charger_binding==32 && v.revision==22 && v.snapshot==2
+}
+
+test "ev receipt epoch_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    epoch=8
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt epoch_zero" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    epoch=0
+    proof.pair_epoch=0
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==26 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt unknown_receipt" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    receipt_id=0
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt wrong_receipt" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    receipt_id=99
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt unverified" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    proof.verified=false
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt same_time_goe_current_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    g.allowed=12
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt same_time_goe_car_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    g.car=3
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt same_time_goe_error_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    g.error=1
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt same_time_tesla_soc_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    t.soc=6500
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt same_time_tesla_limit_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    t.limit=9000
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt tesla_source_seq_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    t.seq=23
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt meter_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    e.meter_ma=[0,2000,0]
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt binding_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    e.charger_binding=33
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt plan_peak_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    r[1].peak_w=1900
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt plan_energy_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    r[1].energy_wh=1900
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt plan_phase_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    r[1].ma=[0,3500,0]
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt row_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    a[1].ttl=101
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt mirror_fence_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    m[1].current_fence=8
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt mirror_snapshot_changed" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    m[1].snapshot=3
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==25 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt native_gate_still_denies" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    c.island=true
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==2 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt reported_limit_still_denies" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    t.soc=8000
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==22 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "ev receipt no_meter_still_denies" {
+    let s=hems_scope_fixture()
+    let c=test_hems()
+    let r=hems_adjust_loads()
+    let a=hems_scope_rows()
+    r[0]=absent_load()
+    r[2]=absent_load()
+    a[0]=hems_zero_row()
+    a[2]=hems_zero_row()
+    let m=[hems_mirror_empty(),hems_mirror(a[1]),hems_mirror_empty()]
+    let e=ev_bridge_binding()
+    let g=ev_bridge_goe()
+    let t=ev_bridge_tesla()
+    e.meter_verified=false
+    let proof=ev_receipt_fixture(e,g,t,r[1],a[1],m[1])
+    let receipt_id=81u64
+    let epoch=7u64
+    let age=30u64
+    let v=ev_adapter_to_slot_receipt(s,c,r,a,m,e,g,t,proof,receipt_id,epoch,age)
+    assert v.proposal.decision.status==24 && v.proposal.decision.expires==0 && v.proposal.decision.total_w==0 && v.proposal.generation==0 && v.receipt==0 && v.pair==0 && v.pair_epoch==0 && v.vehicle==0 && v.source==0 && v.tesla_binding==0 && v.charger_binding==0 && v.revision==0 && v.snapshot==0
+}
+
+test "hems mcp ev_receipt_mismatch" {let v=hems_synthetic_preview(18)
+assert v.decision.status==25 && v.decision.expires==0 && v.generation==0}
+
+test "hems mcp ev_pair_epoch" {let v=hems_synthetic_preview(19)
+assert v.decision.status==26 && v.decision.expires==0 && v.generation==0}
