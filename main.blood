@@ -12936,3 +12936,167 @@ test "reserve_horizon_wrong_end" {
     x.expected_end = 1700086399
     assert reserve_horizon_denied(x)
 }
+
+
+// Read-only AC boundary reconciliation. No hybrid DC as a second source.
+@derive(Copy) struct SiteBalanceInput {
+ grid_import: i64,
+ grid_export: i64,
+ pv_ac: i64,
+ hybrid_out: i64,
+ hybrid_in: i64,
+ battery_out: i64,
+ battery_in: i64,
+ known_load: i64,
+ tolerance: i64,
+ topology_verified: bool, window_verified: bool, supply_complete: bool, loads_complete: bool
+}
+@derive(Copy) struct SiteBalanceOutput {
+ code: u8, known: bool, supply: i64, measured_load: i64, residual: i64, loads_complete: bool
+}
+priv fn site_balance_denied(code:u8)->SiteBalanceOutput {
+ return SiteBalanceOutput {code:code,known:false,supply:0,measured_load:0,residual:0,loads_complete:false}
+}
+priv fn site_balance_energy_ok(v:i64)->bool {return v>=0 && v<=100000000}
+priv fn site_balance_evaluate(x:SiteBalanceInput)->SiteBalanceOutput {
+ if !x.topology_verified || !x.window_verified {return site_balance_denied(2)}
+ if !site_balance_energy_ok(x.grid_import) || !site_balance_energy_ok(x.grid_export) || !site_balance_energy_ok(x.pv_ac) || !site_balance_energy_ok(x.hybrid_out) || !site_balance_energy_ok(x.hybrid_in) || !site_balance_energy_ok(x.battery_out) || !site_balance_energy_ok(x.battery_in) || !site_balance_energy_ok(x.known_load) || !site_balance_energy_ok(x.tolerance) {return site_balance_denied(2)}
+ if !x.supply_complete {return site_balance_denied(3)}
+ // All operands are 0..100,000,000; partial sums remain representable.
+ let supply=x.grid_import+x.pv_ac+x.hybrid_out+x.battery_out-x.grid_export-x.hybrid_in-x.battery_in
+ let residual=supply-x.known_load
+ let negative_tolerance=0-x.tolerance
+ let code:u8=1
+ if residual<negative_tolerance {code=4} else if !x.loads_complete {code=5} else if residual>x.tolerance {code=6}
+ return SiteBalanceOutput {code:code,known:true,supply:supply,measured_load:x.known_load,residual:residual,loads_complete:x.loads_complete}
+}
+priv fn site_balance_synthetic()->SiteBalanceInput {return SiteBalanceInput {
+grid_import:0,grid_export:0,pv_ac:0,hybrid_out:0,hybrid_in:0,battery_out:0,battery_in:0,known_load:0,tolerance:0,
+topology_verified:true,window_verified:true,supply_complete:true,loads_complete:true}}
+priv fn site_balance_matching(x:SiteBalanceInput,code:u8,s:i64,l:i64,r:i64)->bool {
+ let y=site_balance_evaluate(x)
+ return y.code==code && y.known && y.supply==s && y.measured_load==l && y.residual==r && y.loads_complete==x.loads_complete
+}
+priv fn site_balance_masked(x:SiteBalanceInput,code:u8)->bool {
+ let y=site_balance_evaluate(x)
+ return y.code==code && !y.known && y.supply==0 && y.measured_load==0 && y.residual==0 && !y.loads_complete
+}
+
+test "site_balance_grid_only" {
+ let x=site_balance_synthetic()
+ x.grid_import=1000
+ x.known_load=600
+ assert site_balance_matching(x,6,1000,600,400)
+}
+test "site_balance_zero" {
+ let x=site_balance_synthetic()
+ 
+ assert site_balance_matching(x,1,0,0,0)
+}
+test "site_balance_multi_pv_battery" {
+ let x=site_balance_synthetic()
+ x.grid_import=500
+ x.pv_ac=1200
+ x.battery_out=300
+ x.battery_in=100
+ x.known_load=1200
+ assert site_balance_matching(x,6,1900,1200,700)
+}
+test "site_balance_export_charge" {
+ let x=site_balance_synthetic()
+ x.grid_import=100
+ x.grid_export=700
+ x.pv_ac=1500
+ x.battery_in=200
+ x.known_load=500
+ assert site_balance_matching(x,6,700,500,200)
+}
+test "site_balance_hybrid_terminal_only" {
+ let x=site_balance_synthetic()
+ x.grid_import=200
+ x.hybrid_out=1000
+ x.known_load=700
+ assert site_balance_matching(x,6,1200,700,500)
+}
+test "site_balance_hybrid_charge" {
+ let x=site_balance_synthetic()
+ x.grid_import=800
+ x.hybrid_in=500
+ x.known_load=300
+ assert site_balance_matching(x,1,300,300,0)
+}
+test "site_balance_missing_supply" {
+ let x=site_balance_synthetic()
+ x.grid_import=200
+ x.known_load=700
+ x.supply_complete=false
+ assert site_balance_masked(x,3)
+}
+test "site_balance_missing_load" {
+ let x=site_balance_synthetic()
+ x.grid_import=1000
+ x.known_load=500
+ x.loads_complete=false
+ assert site_balance_matching(x,5,1000,500,500)
+}
+test "site_balance_negative_residual" {
+ let x=site_balance_synthetic()
+ x.grid_import=100
+ x.known_load=500
+ assert site_balance_matching(x,4,100,500,-400)
+}
+test "site_balance_negative_net" {
+ let x=site_balance_synthetic()
+ x.grid_export=100
+ assert site_balance_matching(x,4,-100,0,-100)
+}
+test "site_balance_tolerance_negative_exact" {
+ let x=site_balance_synthetic()
+ x.grid_import=95
+ x.known_load=100
+ x.tolerance=5
+ assert site_balance_matching(x,1,95,100,-5)
+}
+test "site_balance_tolerance_positive_exact" {
+ let x=site_balance_synthetic()
+ x.grid_import=105
+ x.known_load=100
+ x.tolerance=5
+ assert site_balance_matching(x,1,105,100,5)
+}
+test "site_balance_duplicate_topology_not_verified" {
+ let x=site_balance_synthetic()
+ x.topology_verified=false
+ assert site_balance_masked(x,2)
+}
+test "site_balance_window_not_aligned" {
+ let x=site_balance_synthetic()
+ x.window_verified=false
+ assert site_balance_masked(x,2)
+}
+test "site_balance_negative_raw" {
+ let x=site_balance_synthetic()
+ x.pv_ac=-1
+ assert site_balance_masked(x,2)
+}
+test "site_balance_out_of_bounds" {
+ let x=site_balance_synthetic()
+ x.battery_out=100000001
+ assert site_balance_masked(x,2)
+}
+test "site_balance_all_supply_max_bound" {
+ let x=site_balance_synthetic()
+ x.grid_import=100000000
+ x.pv_ac=100000000
+ x.hybrid_out=100000000
+ x.battery_out=100000000
+ x.known_load=100000000
+ assert site_balance_matching(x,6,400000000,100000000,300000000)
+}
+test "site_balance_incomplete_contradiction" {
+ let x=site_balance_synthetic()
+ x.grid_import=100
+ x.known_load=500
+ x.loads_complete=false
+ assert site_balance_matching(x,4,100,500,-400)
+}
