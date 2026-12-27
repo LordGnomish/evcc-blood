@@ -755,3 +755,518 @@ test "idm invalid_order" {
     assert p.lo_w == 0
     assert p.hi_w == 0
 }
+
+// Synthetic conditional IDM field binding only. Document label 4122 is NOT an assumed PDU address.
+// Expected identities and field metadata must come from an independently verified installed profile.
+// No I/O, no writes, no automatic address/unit/word order discovery.
+@derive(Copy)
+pub struct IdmReadAdmission {pub status:u32,pub frame:[u8;12]}
+priv fn idm_read_denied(status:u32)->IdmReadAdmission {return IdmReadAdmission {status:status,frame:[0u8;12]}}
+pub fn idm_read_gate(profile:u64,observed_profile:u64,device:u64,observed_device:u64,firmware:u64,observed_firmware:u64,field:[u32;6],request:[u32;4],flags:[bool;6],transaction:u32)->IdmReadAdmission {
+    let unit=field[1]
+    let fc=field[2]
+    let addr=field[3]
+    let count=field[4]
+    let order=field[5]
+    if profile==0 || device==0 || firmware==0 || field[0]!=4122 || unit>255 || fc!=4 || addr>65534 || count!=2 || (order!=1 && order!=2) || transaction>65535 {return idm_read_denied(0)}
+    if request[0]!=unit || request[1]!=fc || request[2]!=addr || request[3]!=count {return idm_read_denied(0)}
+    if profile!=observed_profile || device!=observed_device || firmware!=observed_firmware || !flags[0] || !flags[1] || !flags[2] || !flags[3] || !flags[4] || flags[5] {return idm_read_denied(1)}
+    let tx_hi=transaction/256u32
+    let tx_lo=transaction%256u32
+    let a_hi=addr/256u32
+    let a_lo=addr%256u32
+    return IdmReadAdmission {status:2,frame:[tx_hi.to_u8(),tx_lo.to_u8(),0u8,0u8,0u8,6u8,unit.to_u8(),4u8,a_hi.to_u8(),a_lo.to_u8(),0u8,2u8]}
+}
+
+test "idm read gate nominal" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==2
+    assert r.frame[0]==18
+    assert r.frame[1]==52
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==6
+    assert r.frame[6]==255
+    assert r.frame[7]==4
+    assert r.frame[8]==0
+    assert r.frame[9]==123
+    assert r.frame[10]==0
+    assert r.frame[11]==2
+}
+
+test "idm read gate unit_zero_address_zero" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,0u32,4u32,0u32,2u32,2u32],[0u32,4u32,0u32,2u32],[true,true,true,true,true,false],0)
+    assert r.status==2
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==6
+    assert r.frame[6]==0
+    assert r.frame[7]==4
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==2
+}
+
+test "idm read gate last_pair" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,1u32,4u32,65534u32,2u32,1u32],[1u32,4u32,65534u32,2u32],[true,true,true,true,true,false],65535)
+    assert r.status==2
+    assert r.frame[0]==255
+    assert r.frame[1]==255
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==6
+    assert r.frame[6]==1
+    assert r.frame[7]==4
+    assert r.frame[8]==255
+    assert r.frame[9]==254
+    assert r.frame[10]==0
+    assert r.frame[11]==2
+}
+
+test "idm read gate profile0" {
+    let r=idm_read_gate(0,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate device0" {
+    let r=idm_read_gate(1,1,0,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate firmware0" {
+    let r=idm_read_gate(1,1,2,2,0,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate wrong_label" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4123u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate unit_over" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,256u32,4u32,123u32,2u32,1u32],[256u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate fc3" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,3u32,123u32,2u32,1u32],[255u32,3u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate fc6" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,6u32,123u32,2u32,1u32],[255u32,6u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate addr_over" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,65535u32,2u32,1u32],[255u32,4u32,65535u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate count1" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,1u32,1u32],[255u32,4u32,123u32,1u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate order0" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,0u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate order3" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,3u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate tx_over" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],65536)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate wrong_request_unit" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[1u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate wrong_request_fc" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,3u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate wrong_request_addr" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,124u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate wrong_request_count" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,1u32],[true,true,true,true,true,false],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate shape_before_auth" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,5u32,123u32,2u32],[false,false,false,false,false,true],4660)
+    assert r.status==0
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate profile_mismatch" {
+    let r=idm_read_gate(1,2,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate device_mismatch" {
+    let r=idm_read_gate(1,1,2,3,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate firmware_mismatch" {
+    let r=idm_read_gate(1,1,2,2,3,4,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate identity_unverified" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[false,true,true,true,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate address_unverified" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,false,true,true,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate encoding_unverified" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,false,true,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate word_order_unverified" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,false,true,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate stale" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,false,false],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
+
+test "idm read gate hold" {
+    let r=idm_read_gate(1,1,2,2,3,3,[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,true],4660)
+    assert r.status==1
+    assert r.frame[0]==0
+    assert r.frame[1]==0
+    assert r.frame[2]==0
+    assert r.frame[3]==0
+    assert r.frame[4]==0
+    assert r.frame[5]==0
+    assert r.frame[6]==0
+    assert r.frame[7]==0
+    assert r.frame[8]==0
+    assert r.frame[9]==0
+    assert r.frame[10]==0
+    assert r.frame[11]==0
+}
