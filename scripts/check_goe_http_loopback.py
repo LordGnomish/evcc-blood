@@ -2,6 +2,8 @@
 import os, socket, subprocess, sys, threading, time, json
 from pathlib import Path
 BIN = str(Path(sys.argv[1]).resolve())
+RAW = len(sys.argv)==3 and sys.argv[2]=='raw'
+if len(sys.argv)!=2 and not RAW: raise SystemExit(2)
 PORT=18766
 PATH=b"GET /api/status?filter=car,err,acu,alw,adi,amp,fwv HTTP/1.1\r\n"
 BODY=b'{"car":2,"err":0,"acu":16,"alw":true,"adi":true,"amp":32,"fwv":"60.4"}'
@@ -43,6 +45,12 @@ def run(name, wire, code, transport, delay=0, drip=False):
     assert not thread.is_alive() and not errors and len(observed)==1 and observed[0].startswith(PATH),(name,observed,errors)
     assert elapsed<.8 and p.returncode==0,(name,elapsed,p.stderr)
     got=json.loads(p.stdout)
+    if RAW:
+        shape=int(transport and name not in ("bad_json","duplicate_json"))
+        version=int(shape and name!="firmware_mismatch")
+        code=2 if transport and not shape else 1 if transport else 6
+        assert got["raw_shape"]==shape and got["raw_version_match"]==version and got["accepted_http_status"]==(200 if transport else 0),(name,got)
+        assert all(got[k]==0 for k in ("car","allowed_amps","requested_amps","allow","adapter_16a","reported_error")),(name,got)
     assert got["code"]==code and got["transport_ok"] is transport and got["trusted"] is False and got["measured"] is False,(name,got)
     if code==0: assert got["car"]==2 and got["allowed_amps"]==16 and got["requested_amps"]==32
     else: assert all(got[k]==0 for k in ("car","allowed_amps","requested_amps","allow","adapter_16a"))
@@ -69,5 +77,13 @@ cases=[
 for case in cases: run(*case)
 p=subprocess.run([BIN],capture_output=True,timeout=2)
 assert p.returncode==0 and json.loads(p.stdout)["code"]==6
+if RAW:
+    denied=json.loads(p.stdout)
+    assert denied["raw_shape"]==denied["raw_version_match"]==denied["accepted_http_status"]==0 and not denied["transport_ok"]
+    assert all(denied[k]==0 for k in ("car","allowed_amps","requested_amps","allow","adapter_16a","reported_error"))
+    for arg in ("--verified","true","127.0.0.1"):
+        p=subprocess.run([BIN,arg],capture_output=True,timeout=2)
+        assert p.returncode==2 and not p.stdout and not p.stderr,(arg,p)
+        print("PASS raw argument denied",arg)
 print("PASS refused")
 print(f"{len(cases)+1}/{len(cases)+1} actual fixed loopback native HTTP cases passed")

@@ -240,20 +240,30 @@ priv fn goe_http_version_ok(s:str)->bool {
     }
     return true
 }
-pub fn goe_http_parse(raw:[u8],expected:str,identity:bool,profile:bool,fresh:bool)->GoeHttpResult {
-    if raw.len()==0 || raw.len()>1024 || !goe_http_version_ok(expected) {return goe_http_empty(2,0)}
+priv fn goe_http_fields(raw:[u8],expected:str)->Option<GoeHttpFields> {
+    if raw.len()==0 || raw.len()>1024 || !goe_http_version_ok(expected) {return .None}
     try {
         let obj=std.json.Value.parse_bytes(raw)?
-        if !obj.is_object() || obj.len()!=7 {return goe_http_empty(2,0)}
-        let .Some(car)=goe_http_optional(obj.get("car")?,6) else {return goe_http_empty(2,0)}
-        let .Some(err)=goe_http_optional(obj.get("err")?,255) else {return goe_http_empty(2,0)}
-        let .Some(acu)=goe_http_optional(obj.get("acu")?,32) else {return goe_http_empty(2,0)}
-        let .Some(alw)=obj.get("alw")?.as_bool() else {return goe_http_empty(2,0)}
-        let .Some(adi)=obj.get("adi")?.as_bool() else {return goe_http_empty(2,0)}
-        let .Some(amp)=obj.get("amp")?.as_i64() else {return goe_http_empty(2,0)}
-        let .Some(version)=obj.get("fwv")?.as_str() else {return goe_http_empty(2,0)}
-        if amp<0 || amp>255 || !goe_http_version_ok(version) {return goe_http_empty(2,0)}
+        if !obj.is_object() || obj.len()!=7 {return .None}
+        let .Some(car)=goe_http_optional(obj.get("car")?,6) else {return .None}
+        let .Some(err)=goe_http_optional(obj.get("err")?,255) else {return .None}
+        let .Some(acu)=goe_http_optional(obj.get("acu")?,32) else {return .None}
+        let .Some(alw)=obj.get("alw")?.as_bool() else {return .None}
+        let .Some(adi)=obj.get("adi")?.as_bool() else {return .None}
+        let .Some(amp)=obj.get("amp")?.as_i64() else {return .None}
+        let .Some(version)=obj.get("fwv")?.as_str() else {return .None}
+        if amp<0 || amp>255 || !goe_http_version_ok(version) {return .None}
         let x=GoeHttpFields {shape:1,version_match:if version==expected {1u8} else {0u8},car_known:car.known,error_known:err.known,allowed_known:acu.known,car:car.value,error:err.value,allowed:acu.value,alw:if alw {1u8} else {0u8},adi:if adi {1u8} else {0u8},requested:amp.to_u8()}
-        return goe_http_gate(x,identity,profile,fresh)
-    } catch {std.json.Bad { .. }=>goe_http_empty(2,0),std.NotFound { .. }=>goe_http_empty(2,0)}
+        return .Some(x)
+    } catch {std.json.Bad { .. }=> .None,std.NotFound { .. }=> .None}
+}
+
+pub fn goe_http_parse(raw:[u8],expected:str,identity:bool,profile:bool,fresh:bool)->GoeHttpResult {
+    let .Some(x)=goe_http_fields(raw,expected) else {return goe_http_empty(2,0)}
+    return goe_http_gate(x,identity,profile,fresh)
+}
+// Raw observations are not identity, profile or freshness evidence.
+pub fn goe_http_untrusted(raw:[u8],expected:str)->(GoeHttpResult,u8,u8) {
+    let .Some(x)=goe_http_fields(raw,expected) else {return (goe_http_empty(2,0),0,0)}
+    return (goe_http_gate(x,false,false,false),x.shape,x.version_match)
 }

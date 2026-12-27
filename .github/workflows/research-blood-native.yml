@@ -126,6 +126,11 @@ jobs:
             (cd "$standalone" && "$blood" check && "$blood" lint && "$blood" build goe_http_loopback.main --release -o "$evidence/goe-http-loopback")
             sha256sum "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback.sha256"
             python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback-tests.txt"
+            (cd "$standalone" && "$blood" build goe_http_loopback.raw_main --release -o "$evidence/goe-http-raw")
+            sha256sum "$evidence/goe-http-raw" | tee "$evidence/goe-http-raw.sha256"
+            python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-raw" raw | tee "$evidence/goe-http-raw-tests.txt"
+            grep -Fx "23/23 actual fixed loopback native HTTP cases passed" "$evidence/goe-http-raw-tests.txt"
+            test "$(grep -c '^PASS raw argument denied ' "$evidence/goe-http-raw-tests.txt")" -eq 3
           fi
       - name: Preserve research evidence
         if: always()
