@@ -13460,39 +13460,48 @@ priv fn run_charging_client()->u8 needs {std.sys.Env,std.sys.Stdio} {
     let tv=tesla_bound_read(t)
     if n==0 {
         if !(gv.code==0 && tv.code==1 && gv.allowed_amps==16 && gv.car==2 && gv.allow==1 && gv.reported_error==0 && tv.soc==8000 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":0,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":8000,\"reserve_deficit_bp\":0},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":0,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":8000,\"reserve_deficit_bp\":0},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==1 {
         if !(gv.code==0 && tv.code==1 && gv.allowed_amps==0 && gv.car==1 && gv.allow==0 && gv.reported_error==0 && tv.soc==8000 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":1,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":0,\"car\":1,\"allow\":0},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":8000,\"reserve_deficit_bp\":0},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":1,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":0,\"car\":1,\"allow\":0},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":8000,\"reserve_deficit_bp\":0},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==2 {
         if !(gv.code==1 && tv.code==1 && gv.allowed_amps==0 && gv.car==0 && gv.allow==0 && gv.reported_error==0 && tv.soc==8000 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":2,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":1,\"availability\":\"missing\"},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":8000,\"reserve_deficit_bp\":0},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":2,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":1,\"availability\":\"missing\"},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":8000,\"reserve_deficit_bp\":0},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==3 {
         if !(gv.code==0 && tv.code==1 && gv.allowed_amps==16 && gv.car==2 && gv.allow==1 && gv.reported_error==0 && tv.soc==0 && tv.reserve_deficit==2000) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":3,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":0,\"reserve_deficit_bp\":2000},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":3,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":0,\"reserve_deficit_bp\":2000},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==4 {
         if !(gv.code==0 && tv.code==5 && gv.allowed_amps==16 && gv.car==2 && gv.allow==1 && gv.reported_error==0 && tv.soc==0 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":4,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":5,\"availability\":\"missing\"},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":4,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":5,\"availability\":\"missing\"},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==5 {
         if !(gv.code==0 && tv.code==4 && gv.allowed_amps==16 && gv.car==2 && gv.allow==1 && gv.reported_error==0 && tv.soc==0 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":5,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":4,\"availability\":\"missing\"},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":5,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":4,\"availability\":\"missing\"},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==6 {
         if !(gv.code==0 && tv.code==3 && gv.allowed_amps==16 && gv.car==2 && gv.allow==1 && gv.reported_error==0 && tv.soc==0 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":6,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":3,\"availability\":\"missing\"},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":6,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":0,\"availability\":\"reported\",\"allowed_amps\":16,\"car\":2,\"allow\":1},\"tesla\":{\"code\":3,\"availability\":\"missing\"},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==7 {
         if !(gv.code==4 && tv.code==1 && gv.allowed_amps==0 && gv.car==0 && gv.allow==0 && gv.reported_error==16 && tv.soc==1500 && tv.reserve_deficit==500) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":7,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":4,\"availability\":\"missing\",\"reported_error\":16},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":1500,\"reserve_deficit_bp\":500},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":7,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":4,\"availability\":\"missing\",\"reported_error\":16},\"tesla\":{\"code\":1,\"availability\":\"reported\",\"usable_soc_bp\":1500,\"reserve_deficit_bp\":500},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     if n==8 {
         if !(gv.code==1 && tv.code==5 && gv.allowed_amps==0 && gv.car==0 && gv.allow==0 && gv.reported_error==0 && tv.soc==0 && tv.reserve_deficit==0) {return 3}
-        return try {std.sys.Stdio.write_out("{\"case\":8,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":1,\"availability\":\"missing\"},\"tesla\":{\"code\":5,\"availability\":\"missing\"},\"commands\":[]}\n")? 0} catch {std.sys.IoError {..}=>3}
+        return try {std.sys.Stdio.write_out("{\"case\":8,\"mode\":\"synthetic_charging_read_only\",\"read_only\":true,\"write_policy\":\"deny_all\",\"goe\":{\"code\":1,\"availability\":\"missing\"},\"tesla\":{\"code\":5,\"availability\":\"missing\"},\"commands\":[]}\n")?
+            0 } catch {std.sys.IoError {..}=>3}
     }
     return 2
 }
