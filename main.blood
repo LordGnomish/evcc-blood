@@ -13100,3 +13100,335 @@ test "site_balance_incomplete_contradiction" {
  x.loads_complete=false
  assert site_balance_matching(x,4,100,500,-400)
 }
+
+@derive(Copy) struct HistoricalCostInput {
+    interval_verified:bool,
+    topology_verified:bool,
+    price_provenance_verified:bool,
+    source_verified:bool,
+    meter_start:u64,
+    meter_end:u64,
+    price_start:u64,
+    price_end:u64,
+    captured_at:u64,
+    now:u64,
+    import_energy_present:bool,
+    import_energy_wh:i64,
+    export_energy_present:bool,
+    export_energy_wh:i64,
+    import_price_present:bool,
+    import_price_micro_eur_kwh:i64,
+    export_price_present:bool,
+    export_price_micro_eur_kwh:i64
+}
+
+@derive(Copy) struct HistoricalCostResult {
+    code:i64,
+    import_known:bool,
+    export_known:bool,
+    net_known:bool,
+    import_nano_eur:i64,
+    export_nano_eur:i64,
+    net_nano_eur:i64
+}
+
+priv fn historical_cost_input()->HistoricalCostInput {
+    return HistoricalCostInput {
+        interval_verified:true,
+        topology_verified:true,
+        price_provenance_verified:true,
+        source_verified:true,
+        meter_start:1000,
+        meter_end:1600,
+        price_start:1000,
+        price_end:1600,
+        captured_at:1600,
+        now:1600,
+        import_energy_present:true,
+        import_energy_wh:2000,
+        export_energy_present:true,
+        export_energy_wh:1000,
+        import_price_present:true,
+        import_price_micro_eur_kwh:250000,
+        export_price_present:true,
+        export_price_micro_eur_kwh:100000
+    }
+}
+
+priv fn historical_cost_invalid()->HistoricalCostResult {
+    return HistoricalCostResult {
+        code:2,
+        import_known:false,
+        export_known:false,
+        net_known:false,
+        import_nano_eur:0,
+        export_nano_eur:0,
+        net_nano_eur:0
+    }
+}
+
+priv fn historical_cost_is_invalid(r:HistoricalCostResult)->bool {
+    return r.code == 2 && !r.import_known && !r.export_known && !r.net_known && r.import_nano_eur == 0 && r.export_nano_eur == 0 && r.net_nano_eur == 0
+}
+
+priv fn historical_cost_settle(x:HistoricalCostInput)->HistoricalCostResult {
+    if !x.interval_verified || !x.topology_verified || !x.price_provenance_verified || !x.source_verified {
+        return historical_cost_invalid()
+    }
+    if x.meter_start == 0 || x.meter_end <= x.meter_start {
+        return historical_cost_invalid()
+    }
+    if x.meter_end > x.captured_at || x.captured_at > x.now {
+        return historical_cost_invalid()
+    }
+    if x.price_start != x.meter_start || x.price_end != x.meter_end {
+        return historical_cost_invalid()
+    }
+    if x.import_energy_wh < 0 || x.import_energy_wh > 100000000 {
+        return historical_cost_invalid()
+    }
+    if x.export_energy_wh < 0 || x.export_energy_wh > 100000000 {
+        return historical_cost_invalid()
+    }
+    if x.import_price_micro_eur_kwh < -10000000 || x.import_price_micro_eur_kwh > 10000000 {
+        return historical_cost_invalid()
+    }
+    if x.export_price_micro_eur_kwh < -10000000 || x.export_price_micro_eur_kwh > 10000000 {
+        return historical_cost_invalid()
+    }
+    if !x.import_energy_present && x.import_energy_wh != 0 {
+        return historical_cost_invalid()
+    }
+    if !x.export_energy_present && x.export_energy_wh != 0 {
+        return historical_cost_invalid()
+    }
+    if !x.import_price_present && x.import_price_micro_eur_kwh != 0 {
+        return historical_cost_invalid()
+    }
+    if !x.export_price_present && x.export_price_micro_eur_kwh != 0 {
+        return historical_cost_invalid()
+    }
+
+    let import_known = x.import_energy_present && (x.import_energy_wh == 0 || x.import_price_present)
+    let export_known = x.export_energy_present && (x.export_energy_wh == 0 || x.export_price_present)
+    let net_known = import_known && export_known
+    let import_nano_eur:i64 = 0
+    let export_nano_eur:i64 = 0
+    let net_nano_eur:i64 = 0
+
+    if import_known {
+        import_nano_eur = x.import_energy_wh * x.import_price_micro_eur_kwh
+    }
+    if export_known {
+        export_nano_eur = x.export_energy_wh * x.export_price_micro_eur_kwh
+    }
+    if net_known {
+        net_nano_eur = import_nano_eur - export_nano_eur
+    }
+
+    return HistoricalCostResult {
+        code:1,
+        import_known:import_known,
+        export_known:export_known,
+        net_known:net_known,
+        import_nano_eur:import_nano_eur,
+        export_nano_eur:export_nano_eur,
+        net_nano_eur:net_nano_eur
+    }
+}
+
+
+test "historical_cost_normal" {
+    let x=historical_cost_input()
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == 500000000
+    assert a.export_known == true
+    assert a.export_nano_eur == 100000000
+    assert a.net_known == true
+    assert a.net_nano_eur == 400000000
+}
+
+test "historical_cost_negative_export" {
+    let x=historical_cost_input()
+    x.import_energy_wh=1000
+    x.import_price_micro_eur_kwh=200000
+    x.export_energy_wh=2000
+    x.export_price_micro_eur_kwh=-50000
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == 200000000
+    assert a.export_known == true
+    assert a.export_nano_eur == -100000000
+    assert a.net_known == true
+    assert a.net_nano_eur == 300000000
+}
+
+test "historical_cost_negative_energy" {
+    let x=historical_cost_input()
+    x.export_energy_wh=-1
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_zero_without_prices" {
+    let x=historical_cost_input()
+    x.import_energy_wh=0
+    x.export_energy_wh=0
+    x.import_price_present=false
+    x.export_price_present=false
+    x.import_price_micro_eur_kwh=0
+    x.export_price_micro_eur_kwh=0
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == 0
+    assert a.export_known == true
+    assert a.export_nano_eur == 0
+    assert a.net_known == true
+    assert a.net_nano_eur == 0
+}
+
+test "historical_cost_missing_price" {
+    let x=historical_cost_input()
+    x.export_price_present=false
+    x.export_price_micro_eur_kwh=0
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == 500000000
+    assert a.export_known == false
+    assert a.export_nano_eur == 0
+    assert a.net_known == false
+    assert a.net_nano_eur == 0
+}
+
+test "historical_cost_missing_energy" {
+    let x=historical_cost_input()
+    x.import_energy_present=false
+    x.import_energy_wh=0
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == false
+    assert a.import_nano_eur == 0
+    assert a.export_known == true
+    assert a.export_nano_eur == 100000000
+    assert a.net_known == false
+    assert a.net_nano_eur == 0
+}
+
+test "historical_cost_misalignment" {
+    let x=historical_cost_input()
+    x.price_end=1601
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_future_interval" {
+    let x=historical_cost_input()
+    x.meter_end=1700
+    x.price_end=1700
+    x.captured_at=1700
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_unverified" {
+    let x=historical_cost_input()
+    x.source_verified=false
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_capture_before_end" {
+    let x=historical_cost_input()
+    x.captured_at=1599
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_all_flags" {
+    let x=historical_cost_input()
+    x.interval_verified=false
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+    x=historical_cost_input()
+    x.topology_verified=false
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+    x=historical_cost_input()
+    x.price_provenance_verified=false
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_bounds" {
+    let x=historical_cost_input()
+    x.import_energy_wh=100000000
+    x.import_price_micro_eur_kwh=10000000
+    x.export_energy_wh=0
+    x.export_price_present=false
+    x.export_price_micro_eur_kwh=0
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == 1000000000000000
+    assert a.export_known == true
+    assert a.export_nano_eur == 0
+    assert a.net_known == true
+    assert a.net_nano_eur == 1000000000000000
+    x=historical_cost_input()
+    x.import_energy_wh=100000001
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+    x=historical_cost_input()
+    x.import_price_micro_eur_kwh=10000001
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+    x=historical_cost_input()
+    x.export_price_micro_eur_kwh=-10000001
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_negative_import" {
+    let x=historical_cost_input()
+    x.import_energy_wh=1000
+    x.import_price_micro_eur_kwh=-200000
+    x.export_energy_wh=0
+    x.export_price_present=false
+    x.export_price_micro_eur_kwh=0
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == -200000000
+    assert a.export_known == true
+    assert a.export_nano_eur == 0
+    assert a.net_known == true
+    assert a.net_nano_eur == -200000000
+}
+
+test "historical_cost_dirty_missing" {
+    let x=historical_cost_input()
+    x.import_energy_present=false
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+    x=historical_cost_input()
+    x.export_price_present=false
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_zero_inverted" {
+    let x=historical_cost_input()
+    x.meter_start=0
+    x.price_start=0
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+    x=historical_cost_input()
+    x.meter_end=999
+    x.price_end=999
+    assert historical_cost_is_invalid(historical_cost_settle(x))
+}
+
+test "historical_cost_valid_unknown" {
+    let x=historical_cost_input()
+    x.export_price_present=false
+    x.export_price_micro_eur_kwh=0
+    let a=historical_cost_settle(x)
+    assert a.code == 1
+    assert a.import_known == true
+    assert a.import_nano_eur == 500000000
+    assert a.export_known == false
+    assert a.export_nano_eur == 0
+    assert a.net_known == false
+    assert a.net_nano_eur == 0
+}
