@@ -50,17 +50,29 @@ jobs:
             sha256sum "$blood"
           } | tee "$evidence/identity.txt"
 
-          cd "$GITHUB_WORKSPACE"
+          # Isolate native discovery from the application's reverse dependency graph.
+          # The root workspace includes unrelated Git dependencies and must stay unchanged.
+          standalone="$tmp/readonly-onboarding"
+          mkdir -p "$standalone/research"
+          for member in idm-core modbus-frame-core idm-session-core sunspec-meter-core readonly-onboarding-core; do
+            mkdir -p "$standalone/research/$member"
+            for file in main.blood package.blood; do
+              cp "$GITHUB_WORKSPACE/research/$member/$file" "$standalone/research/$member/$file"
+              cmp "$GITHUB_WORKSPACE/research/$member/$file" "$standalone/research/$member/$file"
+            done
+          done
+          printf '%s\n' 'Workspace { members: ["research/idm-core","research/modbus-frame-core","research/idm-session-core","research/sunspec-meter-core","research/readonly-onboarding-core"], toolchain: "0.0.23" }' > "$standalone/workspace.blood"
+          cd "$standalone"
           "$blood" pkg lock --offline
           source=research/readonly-onboarding-core/main.blood
-          fixture=fixtures/readonly-onboarding-v1.json
-          generator=scripts/generate_readonly_onboarding_vectors.py
+          fixture="$GITHUB_WORKSPACE/fixtures/readonly-onboarding-v1.json"
+          generator="$GITHUB_WORKSPACE/scripts/generate_readonly_onboarding_vectors.py"
           "$blood" check "$source" 2>&1 | tee "$evidence/check.txt"
           "$blood" lint "$source" 2>&1 | tee "$evidence/lint.txt"
           "$blood" test "$source" --list | tee "$evidence/list.txt"
-          python3 scripts/check_readonly_onboarding_gate.py list "$evidence/list.txt" "$fixture" "$source" "$generator"
+          python3 "$GITHUB_WORKSPACE/scripts/check_readonly_onboarding_gate.py" list "$evidence/list.txt" "$fixture" "$source" "$generator"
           "$blood" test "$source" --engine native 2>&1 | tee "$evidence/native-tests.txt"
-          python3 scripts/check_readonly_onboarding_gate.py execution "$evidence/native-tests.txt" "$fixture" "$source" "$generator"
+          python3 "$GITHUB_WORKSPACE/scripts/check_readonly_onboarding_gate.py" execution "$evidence/native-tests.txt" "$fixture" "$source" "$generator"
       - name: Preserve research evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
