@@ -96,6 +96,7 @@ jobs:
             python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
             python3 scripts/check_tariff_shadow_cli.py "$evidence/program" tariff | tee "$evidence/tariff-cli-tests.txt"
             python3 scripts/check_goe_shadow_cli.py "$evidence/program" goe | tee "$evidence/goe-cli-tests.txt"
+            python3 scripts/check_charging_client.py "$evidence/program" blood | tee "$evidence/charging-client-tests.txt"
             python3 scripts/check_battery_shadow_cli.py "$evidence/program" battery | tee "$evidence/battery-cli-tests.txt"
             python3 scripts/check_joint_cost_cli.py "$evidence/program" joint | tee "$evidence/joint-cost-cli-tests.txt"
             python3 scripts/check_physical_cli.py "$evidence/program" physical | tee "$evidence/physical-cli-tests.txt"
