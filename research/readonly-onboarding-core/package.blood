@@ -1,0 +1,1 @@
+Package { name: "readonly_onboarding", src: ".", caps: [], test_caps: [], deps: [Dep { name: "meter_role", source: .Path { path: "../sunspec-meter-core" }, caps: [] }, Dep { name: "idm_session", source: .Path { path: "../idm-session-core" }, caps: [] }] }
