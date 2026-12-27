@@ -8788,3 +8788,591 @@ test "hems charge_without_unverified_battery_state" {
     let v=hems_admit(c,r)
     assert v.status==12 && v.total_w==0 && v.total_wh==0 && v.phase_ma[0]==0 && v.phase_ma[1]==0 && v.phase_ma[2]==0 && v.discretionary_dc_wh==0 && v.expires==0 && v.plan==0 && v.snapshot==0 && v.lease==0
 }
+
+// Bound whole-slot native policy, no device commands.
+@derive(Copy) struct HemsConfigScope {generation:u64,digest:[u64;4],plan_digest:[u64;4],snapshot_digest:[u64;4],lease_digest:[u64;4],active_verified:bool,plan_verified:bool,snapshot_verified:bool,lease_verified:bool,cutover_clear:bool,active_until:u64}
+@derive(Copy) struct HemsBinding {loop_id:u64,controller:u64,physical:u64,profile:u64,profile_revision:u64,binding:u64,required_mask:u16,kind:u8,mode:u8,phases:u8,ttl:u64}
+@derive(Copy) struct HemsMirror {row:HemsBinding,generation:u64,digest:[u64;4],plan:u64,snapshot:u64,lease:u64,lease_fence:u64,current_fence:u64,lease_until:u64,captured:u64,observed_mask:u16,verified:bool,lease_verified:bool}
+@derive(Copy) struct HemsBoundVerdict {decision:HemsVerdict,generation:u64,digest:[u64;4],bindings:[u64;3],fences:[u64;3]}
+
+priv fn hems_digest_eq(a:[u64;4],b:[u64;4])->bool {return a[0]==b[0] && a[1]==b[1] && a[2]==b[2] && a[3]==b[3]}
+priv fn hems_row_eq(a:HemsBinding,b:HemsBinding)->bool {return a.loop_id==b.loop_id && a.controller==b.controller && a.physical==b.physical && a.profile==b.profile && a.profile_revision==b.profile_revision && a.binding==b.binding && a.required_mask==b.required_mask && a.kind==b.kind && a.mode==b.mode && a.phases==b.phases && a.ttl==b.ttl}
+priv fn hems_zero_row()->HemsBinding {return HemsBinding {loop_id:0,controller:0,physical:0,profile:0,profile_revision:0,binding:0,required_mask:0,kind:0,mode:0,phases:0,ttl:0}}
+priv fn hems_bound_empty(code:u8)->HemsBoundVerdict {return HemsBoundVerdict {decision:hems_empty(code),generation:0,digest:[0,0,0,0],bindings:[0,0,0],fences:[0,0,0]}}
+priv fn hems_bound(s:HemsConfigScope,c:HemsContext,r:[HemsLoad;3],a:[HemsBinding;3],m:[HemsMirror;3])->HemsBoundVerdict {
+    if !s.active_verified || !s.plan_verified || !s.snapshot_verified || !s.lease_verified || !s.cutover_clear {return hems_bound_empty(14)}
+    if s.generation==0 || s.generation!=c.generation || s.generation!=c.expected_generation || hems_digest_eq(s.digest,[0,0,0,0]) || !hems_digest_eq(s.digest,s.plan_digest) || !hems_digest_eq(s.digest,s.snapshot_digest) || !hems_digest_eq(s.digest,s.lease_digest) || s.active_until<=c.now || s.active_until<c.slot_end {return hems_bound_empty(15)}
+    let bindings=[0u64;3]
+    let fences=[0u64;3]
+    let deadline=c.slot_end
+    let i=0u64
+    while i<3u64 {
+        let x=r[i]
+let y=a[i]
+let z=m[i]
+        if !x.present {
+            // Absent request has no selected credential/binding. Static registry may contain other devices.
+            if !hems_row_eq(y,hems_zero_row()) || !hems_row_eq(z.row,hems_zero_row()) || z.generation!=0 || !hems_digest_eq(z.digest,[0,0,0,0]) || z.plan!=0 || z.snapshot!=0 || z.lease!=0 || z.lease_fence!=0 || z.current_fence!=0 || z.lease_until!=0 || z.captured!=0 || z.observed_mask!=0 || z.verified || z.lease_verified {return hems_bound_empty(16)}
+        } else {
+            let kind:u8=if i==0 {3} else if i==1 {1} else {2}
+            if y.loop_id==0 || y.controller==0 || y.physical==0 || y.profile==0 || y.profile_revision==0 || y.binding==0 || y.required_mask==0 || y.kind!=kind || y.mode!=1 || y.phases==0 || y.phases>7 || y.ttl==0 || y.ttl>86400 || !hems_row_eq(y,z.row) {return hems_bound_empty(16)}
+            if x.identity!=y.physical || x.expected_identity!=y.physical || x.profile!=y.profile || x.expected_profile!=y.profile || x.mask!=y.phases || x.expected_mask!=y.phases {return hems_bound_empty(16)}
+            if !z.verified || !z.lease_verified || z.generation!=s.generation || !hems_digest_eq(z.digest,s.digest) || z.plan!=c.plan || z.snapshot!=c.snapshot || z.lease!=c.lease || z.lease_fence==0 || z.lease_fence!=z.current_fence || z.observed_mask!=y.required_mask {return hems_bound_empty(17)}
+            if z.captured>c.now || z.lease_until<c.slot_end || z.lease_until<=c.now {return hems_bound_empty(18)}
+            if z.captured>18446744073709551615u64-y.ttl {return hems_bound_empty(18)}
+            let expiry=z.captured+y.ttl
+            if expiry<=c.now {return hems_bound_empty(18)}
+            if expiry<deadline {deadline=expiry}
+            let j=0u64
+            while j<i && j<3u64 {
+                if r[j].present && (a[j].physical==y.physical || a[j].binding==y.binding || a[j].loop_id==y.loop_id || (a[j].profile==y.profile && (a[j].kind!=y.kind || a[j].profile_revision!=y.profile_revision))) {return hems_bound_empty(19)}
+                j+=1u64
+            }
+            bindings[i]=y.binding
+fences[i]=z.lease_fence
+        }
+        i+=1u64
+    }
+    let v=hems_admit(c,r)
+    if v.status!=1 {return hems_bound_empty(v.status)}
+    if deadline<v.expires {v.expires=deadline}
+    return HemsBoundVerdict {decision:v,generation:s.generation,digest:s.digest,bindings:bindings,fences:fences}
+}
+priv fn hems_scope_fixture()->HemsConfigScope {return HemsConfigScope {generation:3,digest:[1,2,3,4],plan_digest:[1,2,3,4],snapshot_digest:[1,2,3,4],lease_digest:[1,2,3,4],active_verified:true,plan_verified:true,snapshot_verified:true,lease_verified:true,cutover_clear:true,active_until:5000}}
+priv fn hems_scope_rows()->[HemsBinding;3] {return [HemsBinding {loop_id:1,controller:1,physical:10,profile:1,profile_revision:1,binding:31,required_mask:3,kind:3,mode:1,phases:1,ttl:100},HemsBinding {loop_id:2,controller:1,physical:11,profile:2,profile_revision:1,binding:32,required_mask:3,kind:1,mode:1,phases:2,ttl:100},HemsBinding {loop_id:3,controller:1,physical:12,profile:3,profile_revision:1,binding:33,required_mask:3,kind:2,mode:1,phases:4,ttl:100}]}
+priv fn hems_mirror(row:HemsBinding)->HemsMirror {return HemsMirror {row:row,generation:3,digest:[1,2,3,4],plan:1,snapshot:2,lease:4,lease_fence:7,current_fence:7,lease_until:5000,captured:990,observed_mask:3,verified:true,lease_verified:true}}
+priv fn hems_mirror_empty()->HemsMirror {return HemsMirror {row:hems_zero_row(),generation:0,digest:[0,0,0,0],plan:0,snapshot:0,lease:0,lease_fence:0,current_fence:0,lease_until:0,captured:0,observed_mask:0,verified:false,lease_verified:false}}
+priv fn hems_adjust_loads()->[HemsLoad;3] {let r=test_loads()
+r[1].profile=2
+r[1].expected_profile=2
+r[2].profile=3
+r[2].expected_profile=3
+return r}
+
+test "hems bound valid" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==1 && v.decision.expires==1090 && v.generation==3 && v.bindings[0]==31 && v.fences[0]==7 && v.digest[0]==1
+}
+
+test "hems bound active_unverified" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.active_verified=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==14 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound plan_unverified" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.plan_verified=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==14 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound snapshot_unverified" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.snapshot_verified=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==14 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound lease_unverified" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.lease_verified=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==14 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound cutover" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.cutover_clear=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==14 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound generation_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.generation=4
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==15 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound plan_digest_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.plan_digest[1]=7
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==15 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound snapshot_digest_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.snapshot_digest[1]=7
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==15 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound lease_digest_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.lease_digest[1]=7
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==15 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound active_expires_before_slot" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+s.active_until=4499
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==15 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound wrong_kind" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+a[0].kind=1
+m[0].row.kind=1
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound observe_only" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+a[0].mode=0
+m[0].row.mode=0
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_wrong_binding" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].row.binding=99
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound profile_revision_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].row.profile_revision=2
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound load_identity_wrong" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[0].identity=99
+r[0].expected_identity=99
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound load_expected_identity_wrong" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[0].expected_identity=99
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound load_profile_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[1].profile=1
+r[1].expected_profile=1
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound load_phases_mismatch" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[0].mask=2
+r[0].expected_mask=2
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_unverified" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].verified=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_lease_unverified" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].lease_verified=false
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_generation" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].generation=4
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_digest" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].digest[1]=99
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_plan" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].plan=3
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_snapshot" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].snapshot=3
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_lease" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].lease=5
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_fence" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].current_fence=8
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_mask" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].observed_mask=1
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==17 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_capture_future" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].captured=1001
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==18 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_stale" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].captured=900
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==18 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound mirror_earliest" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].captured=920
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==1 && v.decision.expires==1020 && v.generation==3 && v.bindings[0]==31 && v.fences[0]==7 && v.digest[0]==1
+}
+
+test "hems bound lease_ends_before_slot" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+m[0].lease_until=4499
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==18 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound duplicate_binding" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+a[1].binding=31
+m[1].row.binding=31
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==19 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound duplicate_loop" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+a[1].loop_id=1
+m[1].row.loop_id=1
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==19 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound duplicate_physical" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+a[1].physical=10
+m[1].row.physical=10
+r[1].identity=10
+r[1].expected_identity=10
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==19 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound cross_role_profile" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+a[1].profile=1
+m[1].row.profile=1
+r[1].profile=1
+r[1].expected_profile=1
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==19 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound absent_hidden_binding" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[2]=absent_load()
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==16 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound absent_clean" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[2]=absent_load()
+a[2]=hems_zero_row()
+m[2]=hems_mirror_empty()
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==1 && v.decision.expires==1090 && v.generation==3 && v.bindings[0]==31 && v.fences[0]==7 && v.digest[0]==1
+}
+
+test "hems bound under_energy_budget" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r[0].energy_wh=999
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==7 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound island_protected" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+c.island=true
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==2 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound phase_budget" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+c.limit_ma[0]=4999
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==11 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound no_requests" {
+let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+r=[absent_load();3]
+a=[hems_zero_row();3]
+m=[hems_mirror_empty();3]
+
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==0 && v.decision.expires==0 && v.generation==0 && v.bindings[0]==0 && v.fences[0]==0 && v.digest[0]==0
+}
+
+test "hems bound all bindings exact" {let s=hems_scope_fixture()
+let c=test_hems()
+let r=hems_adjust_loads()
+let a=hems_scope_rows()
+let m=[hems_mirror(a[0]),hems_mirror(a[1]),hems_mirror(a[2])]
+let v=hems_bound(s,c,r,a,m)
+assert v.decision.status==1 && v.bindings[0]==31 && v.bindings[1]==32 && v.bindings[2]==33 && v.fences[0]==7 && v.fences[1]==7 && v.fences[2]==7 && v.decision.total_w==6500 && v.decision.total_wh==6100}
