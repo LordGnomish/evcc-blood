@@ -1,0 +1,1 @@
+Package { name: "shared_wallbox", src: ".", caps: [], test_caps: [], deps: [] }
