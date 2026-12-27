@@ -1,1 +1,1 @@
-Workspace { members: [".", "goe-http-core"], toolchain: "0.0.23" }
+Workspace { members: [".", "goe-http-core", "goe-http-transport"], toolchain: "0.0.23" }
