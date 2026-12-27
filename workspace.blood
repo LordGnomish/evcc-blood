@@ -1,1 +1,1 @@
-Workspace { members: [".", "research/sma-core", "research/idm-core", "research/modbus-frame-core", "research/modbus-loopback", "research/goe-http-core", "research/goe-http-loopback"], toolchain: "0.0.23" }
+Workspace { members: [".", "research/sma-core", "research/idm-core", "research/modbus-frame-core", "research/modbus-loopback", "research/goe-http-core"], toolchain: "0.0.23" }

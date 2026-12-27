@@ -1,3 +1,4 @@
 # Native HTTP loopback research
 
 Fixed literal loopback GET only. First-party Blood ClientFetch is single hop and allows only the constant localhost address through the resolver. 200ms total, body 1024 bytes; strict final status, type and framing checks; normalized header budget 4096 bytes. Upstream ClientFetch raw pre-parse header maximum is 1 MiB, not 4096 bytes. This is not a live-device or production interface. Upstream Blood HTTP/TLS remains pre-alpha and unaudited; plain HTTP synthetic only. Neither measurements nor identity are independently established. Separate capability-bearing package; root stays network-less.
+The hosted workflow stages the standalone package and byte-identical shared core into an isolated temporary workspace outside the root workspace to preserve the root application's `Env, Stdio` capability ceiling. No source copy is separately maintained.
