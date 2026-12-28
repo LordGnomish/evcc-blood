@@ -1,0 +1,3649 @@
+namespace sma_core
+
+// SMA ennexOS generic word representation, vendor sections 3.4.3/5/6.
+// No exact model-specific registers or enum interpretation.
+@derive(Copy)
+pub struct SmaWord { pub status:u32, pub negative:bool, pub magnitude:u64, pub scale:u32 }
+priv fn empty_sma(status:u32)->SmaWord {
+    return SmaWord {status:status,negative:false,magnitude:0,scale:0}
+}
+pub fn sma_word(kind:u32,count:u32,scale:u32,words:[u16;4])->SmaWord {
+    let width:u32 = if kind == 1 || kind == 3 { 1 } else if kind == 2 || kind == 4 || kind == 5 { 2 } else if kind == 6 { 4 } else { 0 }
+    if width == 0 || count != width || scale > 4 || (kind == 5 && scale != 0) { return empty_sma(0) }
+    let raw:u64=0
+    let i:u64=0
+    while i < 4 {
+        if i >= count.to_u64() {
+            if words[i] != 0 { return empty_sma(0) }
+        } else {
+            // At most four 16-bit words: maximum exact value fits u64.
+            raw=raw*65536u64+words[i].to_u64()
+        }
+        i=i+1
+    }
+    if (kind == 1 && raw == 32768) || (kind == 2 && raw == 2147483648) || (kind == 3 && raw == 65535) || ((kind == 4 || kind == 5) && raw == 4294967295) || (kind == 5 && raw == 16777213) || (kind == 6 && raw == 18446744073709551615u64) { return empty_sma(1) }
+    if kind == 1 && raw > 32768 {
+        return SmaWord {status:2,negative:true,magnitude:65536u64-raw,scale:scale}
+    }
+    if kind == 2 && raw > 2147483648 {
+        return SmaWord {status:2,negative:true,magnitude:4294967296u64-raw,scale:scale}
+    }
+    return SmaWord {status:2,negative:false,magnitude:raw,scale:scale}
+}
+
+test "sma s16_zero_scale2" {
+    let p = sma_word(1,1,2,[0u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 2
+}
+
+test "sma s16_pos_max_7fff" {
+    let p = sma_word(1,1,0,[32767u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 32767u64
+    assert p.scale == 0
+}
+
+test "sma s16_min_non_nan_8001" {
+    let p = sma_word(1,1,0,[32769u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 32767u64
+    assert p.scale == 0
+}
+
+test "sma s16_nan_8000" {
+    let p = sma_word(1,1,0,[32768u16,0u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma s16_neg_one_ffff_scale1" {
+    let p = sma_word(1,1,1,[65535u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1u64
+    assert p.scale == 1
+}
+
+test "sma s16_endian_1234" {
+    let p = sma_word(1,1,0,[4660u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4660u64
+    assert p.scale == 0
+}
+
+test "sma s16_endian_3412" {
+    let p = sma_word(1,1,0,[13330u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 13330u64
+    assert p.scale == 0
+}
+
+test "sma s32_max_7fffffff" {
+    let p = sma_word(2,2,0,[32767u16,65535u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2147483647u64
+    assert p.scale == 0
+}
+
+test "sma s32_min_non_nan_80000001" {
+    let p = sma_word(2,2,0,[32768u16,1u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 2147483647u64
+    assert p.scale == 0
+}
+
+test "sma s32_nan_80000000" {
+    let p = sma_word(2,2,0,[32768u16,0u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma s32_neg_one_ffffffff" {
+    let p = sma_word(2,2,0,[65535u16,65535u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1u64
+    assert p.scale == 0
+}
+
+test "sma s32_msw_first_00010002" {
+    let p = sma_word(2,2,0,[1u16,2u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 65538u64
+    assert p.scale == 0
+}
+
+test "sma s32_word_reversed_00020001" {
+    let p = sma_word(2,2,0,[2u16,1u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 131073u64
+    assert p.scale == 0
+}
+
+test "sma u16_zero" {
+    let p = sma_word(3,1,0,[0u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u16_max_non_nan_fffe_scale3" {
+    let p = sma_word(3,1,3,[65534u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 65534u64
+    assert p.scale == 3
+}
+
+test "sma u16_nan_ffff" {
+    let p = sma_word(3,1,0,[65535u16,0u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u16_same_bits_as_s16_nan_8000" {
+    let p = sma_word(3,1,4,[32768u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 32768u64
+    assert p.scale == 4
+}
+
+test "sma u32_max_non_nan_fffffffe" {
+    let p = sma_word(4,2,0,[65535u16,65534u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4294967294u64
+    assert p.scale == 0
+}
+
+test "sma u32_nan_ffffffff" {
+    let p = sma_word(4,2,0,[65535u16,65535u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u32_same_bits_as_s32_nan_80000000" {
+    let p = sma_word(4,2,2,[32768u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2147483648u64
+    assert p.scale == 2
+}
+
+test "sma tag_nan_00fffffd" {
+    let p = sma_word(5,2,0,[255u16,65533u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma tag_all_ones_missing" {
+    let p = sma_word(5,2,0,[65535u16,65535u16,0u16,0u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma tag_adjacent_above_sentinel_valid_00fffffe" {
+    let p = sma_word(5,2,0,[255u16,65534u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16777214u64
+    assert p.scale == 0
+}
+
+test "sma tag_sentinel_bits_valid_in_u32" {
+    let p = sma_word(4,2,0,[255u16,65533u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16777213u64
+    assert p.scale == 0
+}
+
+test "sma u64_zero" {
+    let p = sma_word(6,4,0,[0u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u64_nan_all_ones" {
+    let p = sma_word(6,4,0,[65535u16,65535u16,65535u16,65535u16])
+    assert p.status == 1
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma u64_max_non_nan_scale4" {
+    let p = sma_word(6,4,4,[65535u16,65535u16,65535u16,65534u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 18446744073709551614u64
+    assert p.scale == 4
+}
+
+test "sma u64_above_signed_max_8000000000000000" {
+    let p = sma_word(6,4,0,[32768u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 9223372036854775808u64
+    assert p.scale == 0
+}
+
+test "sma u64_word_order_0001000200030004" {
+    let p = sma_word(6,4,1,[1u16,2u16,3u16,4u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 281483566841860u64
+    assert p.scale == 1
+}
+
+test "sma invalid_s32_count_too_small_with_zero_tail" {
+    let p = sma_word(2,1,0,[1u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_u16_count_too_large_with_zero_tail" {
+    let p = sma_word(3,2,0,[7u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_s16_nonzero_tail_word2" {
+    let p = sma_word(1,1,0,[7u16,0u16,1u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_u32_nonzero_tail_word3" {
+    let p = sma_word(4,2,1,[7u16,8u16,0u16,9u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_scale_above_4" {
+    let p = sma_word(1,1,5,[7u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_tag_nonzero_scale" {
+    let p = sma_word(5,2,1,[0u16,42u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_unknown_type_7" {
+    let p = sma_word(7,1,0,[1u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma invalid_u64_count3_with_zero_tail" {
+    let p = sma_word(6,3,0,[1u16,0u16,0u16,0u16])
+    assert p.status == 0
+    assert p.negative == false
+    assert p.magnitude == 0u64
+    assert p.scale == 0
+}
+
+test "sma s32_twos_complement_minus2_scale4" {
+    let p = sma_word(2,2,4,[65535u16,65534u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 2u64
+    assert p.scale == 4
+}
+
+test "sma tag_adjacent_below_sentinel_valid_00fffffc" {
+    let p = sma_word(5,2,0,[255u16,65532u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16777212u64
+    assert p.scale == 0
+}
+
+test "sma oracle_00" {
+    let p = sma_word(1,1,3,[63573u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1963u64
+    assert p.scale == 3
+}
+
+test "sma oracle_01" {
+    let p = sma_word(2,2,2,[42319u16,53858u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1521495454u64
+    assert p.scale == 2
+}
+
+test "sma oracle_02" {
+    let p = sma_word(3,1,1,[17380u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 17380u64
+    assert p.scale == 1
+}
+
+test "sma oracle_03" {
+    let p = sma_word(4,2,1,[60086u16,25245u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3937821341u64
+    assert p.scale == 1
+}
+
+test "sma oracle_04" {
+    let p = sma_word(5,2,0,[44759u16,32330u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2933358154u64
+    assert p.scale == 0
+}
+
+test "sma oracle_05" {
+    let p = sma_word(6,4,4,[55585u16,8204u16,23547u16,41246u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15645821817916727582u64
+    assert p.scale == 4
+}
+
+test "sma oracle_06" {
+    let p = sma_word(1,1,0,[19968u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 19968u64
+    assert p.scale == 0
+}
+
+test "sma oracle_07" {
+    let p = sma_word(2,2,2,[42802u16,23785u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1489871639u64
+    assert p.scale == 2
+}
+
+test "sma oracle_08" {
+    let p = sma_word(3,1,0,[15107u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15107u64
+    assert p.scale == 0
+}
+
+test "sma oracle_09" {
+    let p = sma_word(4,2,1,[12845u16,28072u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 841837992u64
+    assert p.scale == 1
+}
+
+test "sma oracle_10" {
+    let p = sma_word(5,2,0,[60698u16,22961u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3977927089u64
+    assert p.scale == 0
+}
+
+test "sma oracle_11" {
+    let p = sma_word(6,4,1,[1884u16,64267u16,5358u16,55157u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 530574881137284981u64
+    assert p.scale == 1
+}
+
+test "sma oracle_12" {
+    let p = sma_word(1,1,1,[29039u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 29039u64
+    assert p.scale == 1
+}
+
+test "sma oracle_13" {
+    let p = sma_word(2,2,0,[61305u16,21124u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 277261692u64
+    assert p.scale == 0
+}
+
+test "sma oracle_14" {
+    let p = sma_word(3,1,4,[4694u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4694u64
+    assert p.scale == 4
+}
+
+test "sma oracle_15" {
+    let p = sma_word(4,2,0,[11256u16,65271u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 737738487u64
+    assert p.scale == 0
+}
+
+test "sma oracle_16" {
+    let p = sma_word(5,2,0,[15937u16,684u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1044447916u64
+    assert p.scale == 0
+}
+
+test "sma oracle_17" {
+    let p = sma_word(6,4,1,[40475u16,48318u16,15621u16,2720u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 11392907207617350304u64
+    assert p.scale == 1
+}
+
+test "sma oracle_18" {
+    let p = sma_word(1,1,4,[44242u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 21294u64
+    assert p.scale == 4
+}
+
+test "sma oracle_19" {
+    let p = sma_word(2,2,3,[47060u16,49443u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1210793693u64
+    assert p.scale == 3
+}
+
+test "sma oracle_20" {
+    let p = sma_word(3,1,1,[15693u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15693u64
+    assert p.scale == 1
+}
+
+test "sma oracle_21" {
+    let p = sma_word(4,2,3,[19719u16,42682u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1292347066u64
+    assert p.scale == 3
+}
+
+test "sma oracle_22" {
+    let p = sma_word(5,2,0,[4604u16,17707u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 301745451u64
+    assert p.scale == 0
+}
+
+test "sma oracle_23" {
+    let p = sma_word(6,4,4,[39054u16,18069u16,59120u16,19855u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 10992801350096539023u64
+    assert p.scale == 4
+}
+
+test "sma oracle_24" {
+    let p = sma_word(1,1,4,[49305u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 16231u64
+    assert p.scale == 4
+}
+
+test "sma oracle_25" {
+    let p = sma_word(2,2,2,[18995u16,2550u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1244858870u64
+    assert p.scale == 2
+}
+
+test "sma oracle_26" {
+    let p = sma_word(3,1,3,[9368u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 9368u64
+    assert p.scale == 3
+}
+
+test "sma oracle_27" {
+    let p = sma_word(4,2,1,[61834u16,13153u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4052366177u64
+    assert p.scale == 1
+}
+
+test "sma oracle_28" {
+    let p = sma_word(5,2,0,[61499u16,43102u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4030441566u64
+    assert p.scale == 0
+}
+
+test "sma oracle_29" {
+    let p = sma_word(6,4,2,[62501u16,5952u16,41375u16,33394u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 17592493085749641842u64
+    assert p.scale == 2
+}
+
+test "sma oracle_30" {
+    let p = sma_word(1,1,3,[15988u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 15988u64
+    assert p.scale == 3
+}
+
+test "sma oracle_31" {
+    let p = sma_word(2,2,1,[5062u16,55405u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 331798637u64
+    assert p.scale == 1
+}
+
+test "sma oracle_32" {
+    let p = sma_word(3,1,4,[13607u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 13607u64
+    assert p.scale == 4
+}
+
+test "sma oracle_33" {
+    let p = sma_word(4,2,3,[17393u16,27804u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1139895452u64
+    assert p.scale == 3
+}
+
+test "sma oracle_34" {
+    let p = sma_word(5,2,0,[60462u16,17845u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3962455477u64
+    assert p.scale == 0
+}
+
+test "sma oracle_35" {
+    let p = sma_word(6,4,1,[39824u16,14767u16,39746u16,8633u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 11209522898912027065u64
+    assert p.scale == 1
+}
+
+test "sma oracle_36" {
+    let p = sma_word(1,1,2,[59475u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 6061u64
+    assert p.scale == 2
+}
+
+test "sma oracle_37" {
+    let p = sma_word(2,2,0,[23549u16,27960u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1543335224u64
+    assert p.scale == 0
+}
+
+test "sma oracle_38" {
+    let p = sma_word(3,1,1,[25386u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 25386u64
+    assert p.scale == 1
+}
+
+test "sma oracle_39" {
+    let p = sma_word(4,2,3,[47084u16,21083u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 3085718107u64
+    assert p.scale == 3
+}
+
+test "sma oracle_40" {
+    let p = sma_word(5,2,0,[15173u16,29664u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 994407392u64
+    assert p.scale == 0
+}
+
+test "sma oracle_41" {
+    let p = sma_word(6,4,3,[5567u16,10258u16,10313u16,5396u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1567015253798622484u64
+    assert p.scale == 3
+}
+
+test "sma oracle_42" {
+    let p = sma_word(1,1,0,[17254u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 17254u64
+    assert p.scale == 0
+}
+
+test "sma oracle_43" {
+    let p = sma_word(2,2,3,[20360u16,11591u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1334324551u64
+    assert p.scale == 3
+}
+
+test "sma oracle_44" {
+    let p = sma_word(3,1,3,[37137u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 37137u64
+    assert p.scale == 3
+}
+
+test "sma oracle_45" {
+    let p = sma_word(4,2,0,[2411u16,4046u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 158011342u64
+    assert p.scale == 0
+}
+
+test "sma oracle_46" {
+    let p = sma_word(5,2,0,[41008u16,13775u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2687514063u64
+    assert p.scale == 0
+}
+
+test "sma oracle_47" {
+    let p = sma_word(6,4,3,[10466u16,4825u16,24164u16,38515u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2945937831054579315u64
+    assert p.scale == 3
+}
+
+test "sma oracle_48" {
+    let p = sma_word(1,1,4,[53021u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 12515u64
+    assert p.scale == 4
+}
+
+test "sma oracle_49" {
+    let p = sma_word(2,2,3,[20311u16,42186u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1331143882u64
+    assert p.scale == 3
+}
+
+test "sma oracle_50" {
+    let p = sma_word(3,1,3,[35468u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 35468u64
+    assert p.scale == 3
+}
+
+test "sma oracle_51" {
+    let p = sma_word(4,2,1,[61342u16,4709u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4020114021u64
+    assert p.scale == 1
+}
+
+test "sma oracle_52" {
+    let p = sma_word(5,2,0,[39391u16,40370u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2581568946u64
+    assert p.scale == 0
+}
+
+test "sma oracle_53" {
+    let p = sma_word(6,4,0,[57705u16,15284u16,45955u16,17158u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 16242579178380280582u64
+    assert p.scale == 0
+}
+
+test "sma oracle_54" {
+    let p = sma_word(1,1,4,[36904u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 28632u64
+    assert p.scale == 4
+}
+
+test "sma oracle_55" {
+    let p = sma_word(2,2,2,[45978u16,28209u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 1281724879u64
+    assert p.scale == 2
+}
+
+test "sma oracle_56" {
+    let p = sma_word(3,1,0,[33675u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 33675u64
+    assert p.scale == 0
+}
+
+test "sma oracle_57" {
+    let p = sma_word(4,2,2,[62453u16,62672u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 4092982480u64
+    assert p.scale == 2
+}
+
+test "sma oracle_58" {
+    let p = sma_word(5,2,0,[34434u16,37881u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 2256704505u64
+    assert p.scale == 0
+}
+
+test "sma oracle_59" {
+    let p = sma_word(6,4,1,[44292u16,21651u16,53462u16,53821u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 12467182662309040701u64
+    assert p.scale == 1
+}
+
+test "sma oracle_60" {
+    let p = sma_word(1,1,3,[57207u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == true
+    assert p.magnitude == 8329u64
+    assert p.scale == 3
+}
+
+test "sma oracle_61" {
+    let p = sma_word(2,2,2,[29377u16,44332u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 1925295404u64
+    assert p.scale == 2
+}
+
+test "sma oracle_62" {
+    let p = sma_word(3,1,0,[19262u16,0u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 19262u64
+    assert p.scale == 0
+}
+
+test "sma oracle_63" {
+    let p = sma_word(4,2,2,[7456u16,11775u16,0u16,0u16])
+    assert p.status == 2
+    assert p.negative == false
+    assert p.magnitude == 488648191u64
+    assert p.scale == 2
+}
+
+// Generic SMA FW representation (document section 3.4.7). Not compatibility.
+@derive(Copy)
+pub struct SmaFirmware { pub status:u32, pub major:u32, pub minor:u32, pub build:u32, pub release_code:u32, pub known_release:bool }
+priv fn empty_fw(status:u32)->SmaFirmware { return SmaFirmware {status:status,major:0,minor:0,build:0,release_code:0,known_release:false} }
+pub fn sma_firmware(high:u16,low:u16)->SmaFirmware {
+    if high == 65535 && low == 65535 { return empty_fw(1) }
+    let h = high.to_u32()
+    let a = h / 4096
+    let b = (h / 256) % 16
+    let c = (h / 16) % 16
+    let d = h % 16
+    if a > 9 || b > 9 || c > 9 || d > 9 { return empty_fw(0) }
+    let code = low.to_u32() % 256
+    return SmaFirmware {status:2,major:a*10+b,minor:c*10+d,build:low.to_u32()/256,release_code:code,known_release:code<=5}
+}
+
+test "sma firmware fw_1" {
+    let p = sma_firmware(261u16,2564u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_2" {
+    let p = sma_firmware(0u16,0u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == true
+}
+
+test "sma firmware fw_3" {
+    let p = sma_firmware(1u16,1u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 1
+    assert p.build == 0
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware fw_4" {
+    let p = sma_firmware(515u16,17666u16)
+    assert p.status == 2
+    assert p.major == 2
+    assert p.minor == 3
+    assert p.build == 69
+    assert p.release_code == 2
+    assert p.known_release == true
+}
+
+test "sma firmware fw_5" {
+    let p = sma_firmware(39321u16,39171u16)
+    assert p.status == 2
+    assert p.major == 99
+    assert p.minor == 99
+    assert p.build == 153
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware fw_6" {
+    let p = sma_firmware(4660u16,22021u16)
+    assert p.status == 2
+    assert p.major == 12
+    assert p.minor == 34
+    assert p.build == 86
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware fw_7" {
+    let p = sma_firmware(9u16,2304u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 9
+    assert p.build == 9
+    assert p.release_code == 0
+    assert p.known_release == true
+}
+
+test "sma firmware fw_8" {
+    let p = sma_firmware(2304u16,36865u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 0
+    assert p.build == 144
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware fw_9" {
+    let p = sma_firmware(36873u16,2306u16)
+    assert p.status == 2
+    assert p.major == 90
+    assert p.minor == 9
+    assert p.build == 9
+    assert p.release_code == 2
+    assert p.known_release == true
+}
+
+test "sma firmware fw_10" {
+    let p = sma_firmware(2313u16,3u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 9
+    assert p.build == 0
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware fw_11" {
+    let p = sma_firmware(261u16,2566u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 6
+    assert p.known_release == false
+}
+
+test "sma firmware fw_12" {
+    let p = sma_firmware(261u16,2567u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware fw_13" {
+    let p = sma_firmware(261u16,2815u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 255
+    assert p.known_release == false
+}
+
+test "sma firmware fw_14" {
+    let p = sma_firmware(261u16,2688u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 128
+    assert p.known_release == false
+}
+
+
+test "sma firmware fw_16" {
+    let p = sma_firmware(65535u16,65535u16)
+    assert p.status == 1
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_17" {
+    let p = sma_firmware(65535u16,4u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_18" {
+    let p = sma_firmware(0u16,65535u16)
+    assert p.status == 2
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 255
+    assert p.release_code == 255
+    assert p.known_release == false
+}
+
+test "sma firmware fw_19" {
+    let p = sma_firmware(64005u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_20" {
+    let p = sma_firmware(2565u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_21" {
+    let p = sma_firmware(61445u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_22" {
+    let p = sma_firmware(501u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_23" {
+    let p = sma_firmware(271u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_24" {
+    let p = sma_firmware(421u16,2564u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_25" {
+    let p = sma_firmware(261u16,43524u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 170
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_26" {
+    let p = sma_firmware(261u16,2820u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 11
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_27" {
+    let p = sma_firmware(261u16,61444u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 240
+    assert p.release_code == 4
+    assert p.known_release == true
+}
+
+test "sma firmware fw_28" {
+    let p = sma_firmware(261u16,2575u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 5
+    assert p.build == 10
+    assert p.release_code == 15
+    assert p.known_release == false
+}
+
+test "sma firmware fw_29" {
+    let p = sma_firmware(43981u16,61190u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware fw_30" {
+    let p = sma_firmware(39321u16,39174u16)
+    assert p.status == 2
+    assert p.major == 99
+    assert p.minor == 99
+    assert p.build == 153
+    assert p.release_code == 6
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_0" {
+    let p = sma_firmware(8553u16,5633u16)
+    assert p.status == 2
+    assert p.major == 21
+    assert p.minor == 69
+    assert p.build == 22
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_1" {
+    let p = sma_firmware(34721u16,27653u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_2" {
+    let p = sma_firmware(25345u16,37383u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 1
+    assert p.build == 146
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_3" {
+    let p = sma_firmware(17261u16,2049u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_4" {
+    let p = sma_firmware(777u16,19975u16)
+    assert p.status == 2
+    assert p.major == 3
+    assert p.minor == 9
+    assert p.build == 78
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_5" {
+    let p = sma_firmware(3881u16,58377u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_6" {
+    let p = sma_firmware(25481u16,18947u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 89
+    assert p.build == 74
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_7" {
+    let p = sma_firmware(52197u16,7u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_8" {
+    let p = sma_firmware(1379u16,34313u16)
+    assert p.status == 2
+    assert p.major == 5
+    assert p.minor == 63
+    assert p.build == 134
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_9" {
+    let p = sma_firmware(34721u16,23561u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_10" {
+    let p = sma_firmware(9603u16,515u16)
+    assert p.status == 2
+    assert p.major == 25
+    assert p.minor == 83
+    assert p.build == 2
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_11" {
+    let p = sma_firmware(17261u16,63493u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_12" {
+    let p = sma_firmware(807u16,48643u16)
+    assert p.status == 2
+    assert p.major == 3
+    assert p.minor == 27
+    assert p.build == 190
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_13" {
+    let p = sma_firmware(3881u16,54279u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_14" {
+    let p = sma_firmware(34181u16,47625u16)
+    assert p.status == 2
+    assert p.major == 85
+    assert p.minor == 85
+    assert p.build == 186
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_15" {
+    let p = sma_firmware(52197u16,61443u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_16" {
+    let p = sma_firmware(34051u16,62985u16)
+    assert p.status == 2
+    assert p.major == 85
+    assert p.minor == 3
+    assert p.build == 246
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_17" {
+    let p = sma_firmware(34721u16,19461u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_18" {
+    let p = sma_firmware(25351u16,29193u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 7
+    assert p.build == 114
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_19" {
+    let p = sma_firmware(17261u16,59393u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_20" {
+    let p = sma_firmware(25989u16,11779u16)
+    assert p.status == 2
+    assert p.major == 65
+    assert p.minor == 85
+    assert p.build == 46
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_21" {
+    let p = sma_firmware(3881u16,50181u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_22" {
+    let p = sma_firmware(2307u16,10753u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 3
+    assert p.build == 42
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_23" {
+    let p = sma_firmware(52197u16,57347u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_24" {
+    let p = sma_firmware(9509u16,26113u16)
+    assert p.status == 2
+    assert p.major == 25
+    assert p.minor == 25
+    assert p.build == 102
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_25" {
+    let p = sma_firmware(34721u16,15365u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_26" {
+    let p = sma_firmware(8547u16,57863u16)
+    assert p.status == 2
+    assert p.major == 21
+    assert p.minor == 63
+    assert p.build == 226
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_27" {
+    let p = sma_firmware(17261u16,55303u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_28" {
+    let p = sma_firmware(17799u16,40457u16)
+    assert p.status == 2
+    assert p.major == 45
+    assert p.minor == 87
+    assert p.build == 158
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_29" {
+    let p = sma_firmware(3881u16,46081u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_30" {
+    let p = sma_firmware(33063u16,39429u16)
+    assert p.status == 2
+    assert p.major == 81
+    assert p.minor == 27
+    assert p.build == 154
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_31" {
+    let p = sma_firmware(52197u16,53255u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_32" {
+    let p = sma_firmware(18693u16,54785u16)
+    assert p.status == 2
+    assert p.major == 49
+    assert p.minor == 5
+    assert p.build == 214
+    assert p.release_code == 1
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_33" {
+    let p = sma_firmware(34721u16,11267u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_34" {
+    let p = sma_firmware(2439u16,21001u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 87
+    assert p.build == 82
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_35" {
+    let p = sma_firmware(17261u16,51201u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_36" {
+    let p = sma_firmware(34567u16,3589u16)
+    assert p.status == 2
+    assert p.major == 87
+    assert p.minor == 7
+    assert p.build == 14
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_37" {
+    let p = sma_firmware(3881u16,41993u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_38" {
+    let p = sma_firmware(10529u16,2569u16)
+    assert p.status == 2
+    assert p.major == 29
+    assert p.minor == 21
+    assert p.build == 10
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_39" {
+    let p = sma_firmware(52197u16,49161u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_40" {
+    let p = sma_firmware(355u16,17925u16)
+    assert p.status == 2
+    assert p.major == 1
+    assert p.minor == 63
+    assert p.build == 70
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_41" {
+    let p = sma_firmware(34721u16,7171u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_42" {
+    let p = sma_firmware(10595u16,49671u16)
+    assert p.status == 2
+    assert p.major == 29
+    assert p.minor == 63
+    assert p.build == 194
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_43" {
+    let p = sma_firmware(17261u16,47107u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_44" {
+    let p = sma_firmware(2409u16,32263u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 69
+    assert p.build == 126
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_45" {
+    let p = sma_firmware(3881u16,37893u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_46" {
+    let p = sma_firmware(2439u16,31237u16)
+    assert p.status == 2
+    assert p.major == 9
+    assert p.minor == 87
+    assert p.build == 122
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_47" {
+    let p = sma_firmware(52197u16,45063u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_48" {
+    let p = sma_firmware(1409u16,46599u16)
+    assert p.status == 2
+    assert p.major == 5
+    assert p.minor == 81
+    assert p.build == 182
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_49" {
+    let p = sma_firmware(34721u16,3081u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_50" {
+    let p = sma_firmware(35171u16,12807u16)
+    assert p.status == 2
+    assert p.major == 89
+    assert p.minor == 63
+    assert p.build == 50
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_51" {
+    let p = sma_firmware(17261u16,43017u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_52" {
+    let p = sma_firmware(34697u16,60937u16)
+    assert p.status == 2
+    assert p.major == 87
+    assert p.minor == 89
+    assert p.build == 238
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_53" {
+    let p = sma_firmware(3881u16,33795u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_54" {
+    let p = sma_firmware(17253u16,59913u16)
+    assert p.status == 2
+    assert p.major == 43
+    assert p.minor == 65
+    assert p.build == 234
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_55" {
+    let p = sma_firmware(52197u16,40961u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_56" {
+    let p = sma_firmware(17251u16,9731u16)
+    assert p.status == 2
+    assert p.major == 43
+    assert p.minor == 63
+    assert p.build == 38
+    assert p.release_code == 3
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_57" {
+    let p = sma_firmware(34721u16,64513u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_58" {
+    let p = sma_firmware(26921u16,41481u16)
+    assert p.status == 2
+    assert p.major == 69
+    assert p.minor == 29
+    assert p.build == 162
+    assert p.release_code == 9
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_59" {
+    let p = sma_firmware(17261u16,38917u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_60" {
+    let p = sma_firmware(1895u16,24069u16)
+    assert p.status == 2
+    assert p.major == 7
+    assert p.minor == 67
+    assert p.build == 94
+    assert p.release_code == 5
+    assert p.known_release == true
+}
+
+test "sma firmware oracle_61" {
+    let p = sma_firmware(3881u16,29703u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_62" {
+    let p = sma_firmware(25445u16,23047u16)
+    assert p.status == 2
+    assert p.major == 63
+    assert p.minor == 65
+    assert p.build == 90
+    assert p.release_code == 7
+    assert p.known_release == false
+}
+
+test "sma firmware oracle_63" {
+    let p = sma_firmware(52197u16,36865u16)
+    assert p.status == 0
+    assert p.major == 0
+    assert p.minor == 0
+    assert p.build == 0
+    assert p.release_code == 0
+    assert p.known_release == false
+}
+
+// Synthetic exact-profile read admission; no networking or actual map.
+@derive(Copy)
+pub struct ReadAdmission { pub status:u32, pub frame:[u8;12] }
+priv fn denied_read(status:u32)->ReadAdmission { return ReadAdmission {status:status,frame:[0u8;12]} }
+pub fn sma_read_gate(profile:u64,observed_profile:u64,device:u64,observed_device:u64,firmware:u32,observed_firmware:u32,fresh:bool,auth:bool,hold:bool,field:[u32;5],request:[u32;4],wildcard:bool,transaction:u32)->ReadAdmission {
+    let kind=field[4]
+    let width:u32=if kind==1 || kind==3 {1} else if kind==2 || kind==4 || kind==5 {2} else if kind==6 {4} else {0}
+    let unit=field[0]
+    let fc=field[1]
+    let addr=field[2]
+    let count=field[3]
+    if profile==0 || device==0 || firmware==0 || width==0 || count!=width || unit==0 || unit>247 || (fc!=3 && fc!=4) || addr>65535 || wildcard || transaction>65535 { return denied_read(0) }
+    if addr+count>65536 || request[0]!=unit || request[1]!=fc || request[2]!=addr || request[3]!=count { return denied_read(0) }
+    let high=firmware/65536u32
+    let low=firmware%65536u32
+    let fw=sma_firmware(high.to_u16(),low.to_u16())
+    if fw.status!=2 || !fw.known_release || fw.release_code!=4 || profile!=observed_profile || device!=observed_device || firmware!=observed_firmware || !fresh || !auth || hold { return denied_read(1) }
+    let tx_hi=transaction/256u32
+    let tx_lo=transaction%256u32
+    let a_hi=addr/256u32
+    let a_lo=addr%256u32
+    let n_hi=count/256u32
+    let n_lo=count%256u32
+    return ReadAdmission {status:2,frame:[tx_hi.to_u8(),tx_lo.to_u8(),0u8,0u8,0u8,6u8,unit.to_u8(),fc.to_u8(),a_hi.to_u8(),a_lo.to_u8(),n_hi.to_u8(),n_lo.to_u8()]}
+}
+
+test "sma read gate V01" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 1
+    assert p.frame[7] == 3
+    assert p.frame[8] == 3
+    assert p.frame[9] == 232
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate V02" {
+    let p=sma_read_gate(3,3,4,4,16909060,16909060,true,true,false,[2u32,4u32,2000u32,1u32,1u32],[2u32,4u32,2000u32,1u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 2
+    assert p.frame[7] == 4
+    assert p.frame[8] == 7
+    assert p.frame[9] == 208
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate V03" {
+    let p=sma_read_gate(5,5,6,6,16909060,16909060,true,true,false,[3u32,3u32,3000u32,2u32,4u32],[3u32,3u32,3000u32,2u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 3
+    assert p.frame[7] == 3
+    assert p.frame[8] == 11
+    assert p.frame[9] == 184
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate V04" {
+    let p=sma_read_gate(7,7,8,8,16909060,16909060,true,true,false,[4u32,4u32,4000u32,2u32,2u32],[4u32,4u32,4000u32,2u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 4
+    assert p.frame[7] == 4
+    assert p.frame[8] == 15
+    assert p.frame[9] == 160
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate V05" {
+    let p=sma_read_gate(9,9,10,10,16909060,16909060,true,true,false,[5u32,3u32,5000u32,4u32,6u32],[5u32,3u32,5000u32,4u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 5
+    assert p.frame[7] == 3
+    assert p.frame[8] == 19
+    assert p.frame[9] == 136
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate V06" {
+    let p=sma_read_gate(11,11,12,12,16909060,16909060,true,true,false,[247u32,4u32,6000u32,4u32,6u32],[247u32,4u32,6000u32,4u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 247
+    assert p.frame[7] == 4
+    assert p.frame[8] == 23
+    assert p.frame[9] == 112
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate V07" {
+    let p=sma_read_gate(13,13,14,14,16909060,16909060,true,true,false,[7u32,3u32,65535u32,1u32,3u32],[7u32,3u32,65535u32,1u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 7
+    assert p.frame[7] == 3
+    assert p.frame[8] == 255
+    assert p.frame[9] == 255
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate V08" {
+    let p=sma_read_gate(15,15,16,16,16909060,16909060,true,true,false,[8u32,4u32,65534u32,2u32,4u32],[8u32,4u32,65534u32,2u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 8
+    assert p.frame[7] == 4
+    assert p.frame[8] == 255
+    assert p.frame[9] == 254
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate V09" {
+    let p=sma_read_gate(17,17,18,18,16909060,16909060,true,true,false,[9u32,3u32,65532u32,4u32,6u32],[9u32,3u32,65532u32,4u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 9
+    assert p.frame[7] == 3
+    assert p.frame[8] == 255
+    assert p.frame[9] == 252
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate V10" {
+    let p=sma_read_gate(19,19,20,20,16909060,16909060,true,true,false,[100u32,4u32,12345u32,1u32,3u32],[100u32,4u32,12345u32,1u32],false,4660)
+    assert p.status == 2
+    assert p.frame[0] == 18
+    assert p.frame[1] == 52
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 100
+    assert p.frame[7] == 4
+    assert p.frame[8] == 48
+    assert p.frame[9] == 57
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate V11" {
+    let p=sma_read_gate(21,22,23,23,16909060,16909060,true,true,false,[11u32,3u32,1100u32,1u32,3u32],[11u32,3u32,1100u32,1u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V12" {
+    let p=sma_read_gate(24,24,25,26,16909060,16909060,true,true,false,[12u32,4u32,1200u32,2u32,4u32],[12u32,4u32,1200u32,2u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V13" {
+    let p=sma_read_gate(27,27,28,28,16909060,16909061,true,true,false,[13u32,3u32,1300u32,4u32,6u32],[13u32,3u32,1300u32,4u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V14" {
+    let p=sma_read_gate(29,29,30,30,16909060,16909060,false,true,false,[14u32,4u32,1400u32,1u32,1u32],[14u32,4u32,1400u32,1u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V15" {
+    let p=sma_read_gate(31,31,32,32,16909060,16909060,true,false,false,[15u32,3u32,1500u32,2u32,2u32],[15u32,3u32,1500u32,2u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V16" {
+    let p=sma_read_gate(33,33,34,34,16909060,16909060,true,true,true,[16u32,4u32,1600u32,4u32,6u32],[16u32,4u32,1600u32,4u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V17" {
+    let p=sma_read_gate(35,35,36,0,16909060,16909060,true,true,false,[17u32,3u32,1700u32,1u32,3u32],[17u32,3u32,1700u32,1u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V18" {
+    let p=sma_read_gate(37,37,38,38,16909060,16909060,true,true,false,[18u32,3u32,1800u32,1u32,3u32],[18u32,4u32,1800u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V19" {
+    let p=sma_read_gate(39,39,40,40,16909060,16909060,true,true,false,[19u32,4u32,1900u32,1u32,3u32],[19u32,4u32,1901u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V20" {
+    let p=sma_read_gate(41,41,42,42,16909060,16909060,true,true,false,[20u32,3u32,20000u32,2u32,4u32],[20u32,3u32,20000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V21" {
+    let p=sma_read_gate(43,43,44,44,16909060,16909060,true,true,false,[21u32,4u32,2100u32,2u32,2u32],[22u32,4u32,2100u32,2u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V22" {
+    let p=sma_read_gate(45,45,46,46,16909060,16909060,true,true,false,[22u32,3u32,2200u32,1u32,3u32],[22u32,3u32,2200u32,1u32],true,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V23" {
+    let p=sma_read_gate(47,47,48,48,16909060,16909060,true,true,false,[23u32,3u32,2300u32,1u32,3u32],[23u32,6u32,2300u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V24" {
+    let p=sma_read_gate(49,49,50,50,16909060,16909060,true,true,false,[24u32,4u32,2400u32,4u32,6u32],[24u32,16u32,2400u32,4u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V25" {
+    let p=sma_read_gate(51,51,52,52,16909060,16909060,true,true,false,[25u32,3u32,2500u32,1u32,3u32],[25u32,3u32,2500u32,0u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V26" {
+    let p=sma_read_gate(53,53,54,54,16909060,16909060,true,true,false,[26u32,4u32,2600u32,4u32,6u32],[26u32,4u32,2600u32,3u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V27" {
+    let p=sma_read_gate(55,55,56,56,16909060,16909060,true,true,false,[27u32,3u32,2700u32,4u32,6u32],[27u32,3u32,2700u32,5u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V28" {
+    let p=sma_read_gate(57,57,58,58,16909060,16909060,true,true,false,[28u32,4u32,2800u32,1u32,3u32],[28u32,4u32,65536u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate V29" {
+    let p=sma_read_gate(59,59,60,60,16909060,16909060,true,true,false,[29u32,3u32,65534u32,2u32,4u32],[29u32,3u32,65535u32,2u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate invalid_field_unit_zero" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[0u32,3u32,1000u32,1u32,3u32],[0u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate invalid_field_write" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,6u32,1000u32,1u32,3u32],[1u32,6u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate invalid_field_width" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,6u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate invalid_field_wrap" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,65535u32,2u32,4u32],[1u32,3u32,65535u32,2u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate invalid_field_kind" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,0u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate missing_expected_profile" {
+    let p=sma_read_gate(0,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate missing_expected_device" {
+    let p=sma_read_gate(1,1,0,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate missing_expected_firmware" {
+    let p=sma_read_gate(1,1,2,2,0,16909060,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate unknown_release_not_admitted" {
+    let p=sma_read_gate(1,1,2,2,17107462,17107462,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate experimental_not_admitted" {
+    let p=sma_read_gate(1,1,2,2,17107457,17107457,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate bad_bcd_not_admitted" {
+    let p=sma_read_gate(1,1,2,2,168102404,168102404,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,4660)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate invalid_before_gate" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,false,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],true,4660)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate transaction_max" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,65535)
+    assert p.status == 2
+    assert p.frame[0] == 255
+    assert p.frame[1] == 255
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 1
+    assert p.frame[7] == 3
+    assert p.frame[8] == 3
+    assert p.frame[9] == 232
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate transaction_zero" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[1u32,3u32,1000u32,1u32,3u32],[1u32,3u32,1000u32,1u32],false,0)
+    assert p.status == 2
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 1
+    assert p.frame[7] == 3
+    assert p.frame[8] == 3
+    assert p.frame[9] == 232
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_0" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[32u32,4u32,14422u32,1u32,1u32],[32u32,4u32,14422u32,1u32],false,5053)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_1" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[106u32,4u32,55177u32,2u32,2u32],[106u32,4u32,55177u32,3u32],false,3137)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_2" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[77u32,4u32,41662u32,1u32,3u32],[77u32,4u32,41662u32,1u32],false,60165)
+    assert p.status == 2
+    assert p.frame[0] == 235
+    assert p.frame[1] == 5
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 77
+    assert p.frame[7] == 4
+    assert p.frame[8] == 162
+    assert p.frame[9] == 190
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_3" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[114u32,4u32,10880u32,2u32,4u32],[114u32,4u32,10880u32,2u32],false,62473)
+    assert p.status == 2
+    assert p.frame[0] == 244
+    assert p.frame[1] == 9
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 114
+    assert p.frame[7] == 4
+    assert p.frame[8] == 42
+    assert p.frame[9] == 128
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_4" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[185u32,4u32,44035u32,2u32,5u32],[185u32,4u32,44035u32,2u32],false,43853)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_5" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[190u32,4u32,54197u32,4u32,6u32],[190u32,4u32,54197u32,5u32],false,54481)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_6" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[50u32,4u32,65166u32,1u32,1u32],[50u32,4u32,65166u32,1u32],false,29845)
+    assert p.status == 2
+    assert p.frame[0] == 116
+    assert p.frame[1] == 149
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 50
+    assert p.frame[7] == 4
+    assert p.frame[8] == 254
+    assert p.frame[9] == 142
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_7" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[76u32,4u32,26531u32,2u32,2u32],[76u32,4u32,26531u32,2u32],false,52889)
+    assert p.status == 2
+    assert p.frame[0] == 206
+    assert p.frame[1] == 153
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 76
+    assert p.frame[7] == 4
+    assert p.frame[8] == 103
+    assert p.frame[9] == 163
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_8" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[204u32,4u32,12278u32,1u32,3u32],[204u32,4u32,12278u32,1u32],false,26333)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_9" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[96u32,4u32,1323u32,2u32,4u32],[96u32,4u32,1323u32,3u32],false,353)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_10" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[11u32,4u32,38738u32,2u32,5u32],[11u32,4u32,38738u32,2u32],false,41509)
+    assert p.status == 2
+    assert p.frame[0] == 162
+    assert p.frame[1] == 37
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 11
+    assert p.frame[7] == 4
+    assert p.frame[8] == 151
+    assert p.frame[9] == 82
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_11" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[241u32,4u32,53144u32,4u32,6u32],[241u32,4u32,53144u32,4u32],false,36137)
+    assert p.status == 2
+    assert p.frame[0] == 141
+    assert p.frame[1] == 41
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 241
+    assert p.frame[7] == 4
+    assert p.frame[8] == 207
+    assert p.frame[9] == 152
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate oracle_12" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[212u32,4u32,47558u32,1u32,1u32],[212u32,4u32,47558u32,1u32],false,18029)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_13" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[177u32,4u32,41457u32,2u32,2u32],[177u32,4u32,41457u32,3u32],false,37361)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_14" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[80u32,4u32,21038u32,1u32,3u32],[80u32,4u32,21038u32,1u32],false,29621)
+    assert p.status == 2
+    assert p.frame[0] == 115
+    assert p.frame[1] == 181
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 80
+    assert p.frame[7] == 4
+    assert p.frame[8] == 82
+    assert p.frame[9] == 46
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_15" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[192u32,4u32,15812u32,2u32,4u32],[192u32,4u32,15812u32,2u32],false,12217)
+    assert p.status == 2
+    assert p.frame[0] == 47
+    assert p.frame[1] == 185
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 192
+    assert p.frame[7] == 4
+    assert p.frame[8] == 61
+    assert p.frame[9] == 196
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_16" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[67u32,4u32,37068u32,2u32,5u32],[67u32,4u32,37068u32,2u32],false,18941)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_17" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[102u32,4u32,15288u32,4u32,6u32],[102u32,4u32,15288u32,5u32],false,34433)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_18" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[80u32,4u32,18942u32,1u32,1u32],[80u32,4u32,18942u32,1u32],false,59717)
+    assert p.status == 2
+    assert p.frame[0] == 233
+    assert p.frame[1] == 69
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 80
+    assert p.frame[7] == 4
+    assert p.frame[8] == 73
+    assert p.frame[9] == 254
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_19" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[177u32,4u32,51547u32,2u32,2u32],[177u32,4u32,51547u32,2u32],false,46665)
+    assert p.status == 2
+    assert p.frame[0] == 182
+    assert p.frame[1] == 73
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 177
+    assert p.frame[7] == 4
+    assert p.frame[8] == 201
+    assert p.frame[9] == 91
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_20" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[162u32,4u32,59750u32,1u32,3u32],[162u32,4u32,59750u32,1u32],false,29069)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_21" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[211u32,4u32,21485u32,2u32,4u32],[211u32,4u32,21485u32,3u32],false,57105)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_22" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[105u32,4u32,54335u32,2u32,5u32],[105u32,4u32,54335u32,2u32],false,725)
+    assert p.status == 2
+    assert p.frame[0] == 2
+    assert p.frame[1] == 213
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 105
+    assert p.frame[7] == 4
+    assert p.frame[8] == 212
+    assert p.frame[9] == 63
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_23" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[226u32,4u32,21405u32,4u32,6u32],[226u32,4u32,21405u32,4u32],false,8409)
+    assert p.status == 2
+    assert p.frame[0] == 32
+    assert p.frame[1] == 217
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 226
+    assert p.frame[7] == 4
+    assert p.frame[8] == 83
+    assert p.frame[9] == 157
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate oracle_24" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[79u32,4u32,36662u32,1u32,1u32],[79u32,4u32,36662u32,1u32],false,48413)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_25" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[123u32,4u32,36219u32,2u32,2u32],[123u32,4u32,36219u32,3u32],false,39841)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_26" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[54u32,4u32,54686u32,1u32,3u32],[54u32,4u32,54686u32,1u32],false,49253)
+    assert p.status == 2
+    assert p.frame[0] == 192
+    assert p.frame[1] == 101
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 54
+    assert p.frame[7] == 4
+    assert p.frame[8] == 213
+    assert p.frame[9] == 158
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_27" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[241u32,4u32,51836u32,2u32,4u32],[241u32,4u32,51836u32,2u32],false,28521)
+    assert p.status == 2
+    assert p.frame[0] == 111
+    assert p.frame[1] == 105
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 241
+    assert p.frame[7] == 4
+    assert p.frame[8] == 202
+    assert p.frame[9] == 124
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_28" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[99u32,4u32,23025u32,2u32,5u32],[99u32,4u32,23025u32,2u32],false,11437)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_29" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[138u32,4u32,36870u32,4u32,6u32],[138u32,4u32,36870u32,5u32],false,48177)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_30" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[184u32,4u32,26990u32,1u32,1u32],[184u32,4u32,26990u32,1u32],false,8693)
+    assert p.status == 2
+    assert p.frame[0] == 33
+    assert p.frame[1] == 245
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 184
+    assert p.frame[7] == 4
+    assert p.frame[8] == 105
+    assert p.frame[9] == 110
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_31" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[240u32,4u32,15903u32,2u32,2u32],[240u32,4u32,15903u32,2u32],false,41465)
+    assert p.status == 2
+    assert p.frame[0] == 161
+    assert p.frame[1] == 249
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 240
+    assert p.frame[7] == 4
+    assert p.frame[8] == 62
+    assert p.frame[9] == 31
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_32" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[211u32,4u32,63190u32,1u32,3u32],[211u32,4u32,63190u32,1u32],false,49213)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_33" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[215u32,4u32,51963u32,2u32,4u32],[215u32,4u32,51963u32,3u32],false,16577)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_34" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[227u32,4u32,61976u32,2u32,5u32],[227u32,4u32,61976u32,2u32],false,10117)
+    assert p.status == 2
+    assert p.frame[0] == 39
+    assert p.frame[1] == 133
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 227
+    assert p.frame[7] == 4
+    assert p.frame[8] == 242
+    assert p.frame[9] == 24
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_35" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[215u32,4u32,57654u32,4u32,6u32],[215u32,4u32,57654u32,4u32],false,47241)
+    assert p.status == 2
+    assert p.frame[0] == 184
+    assert p.frame[1] == 137
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 215
+    assert p.frame[7] == 4
+    assert p.frame[8] == 225
+    assert p.frame[9] == 54
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate oracle_36" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[202u32,4u32,47270u32,1u32,1u32],[202u32,4u32,47270u32,1u32],false,30669)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_37" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[62u32,4u32,20167u32,2u32,2u32],[62u32,4u32,20167u32,3u32],false,10577)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_38" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[82u32,4u32,11534u32,1u32,3u32],[82u32,4u32,11534u32,1u32],false,53525)
+    assert p.status == 2
+    assert p.frame[0] == 209
+    assert p.frame[1] == 21
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 82
+    assert p.frame[7] == 4
+    assert p.frame[8] == 45
+    assert p.frame[9] == 14
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_39" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[222u32,4u32,6441u32,2u32,4u32],[222u32,4u32,6441u32,2u32],false,45849)
+    assert p.status == 2
+    assert p.frame[0] == 179
+    assert p.frame[1] == 25
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 222
+    assert p.frame[7] == 4
+    assert p.frame[8] == 25
+    assert p.frame[9] == 41
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_40" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[86u32,4u32,45153u32,2u32,5u32],[86u32,4u32,45153u32,2u32],false,21341)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_41" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[198u32,4u32,55728u32,4u32,6u32],[198u32,4u32,55728u32,5u32],false,30177)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_42" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[244u32,4u32,23774u32,1u32,1u32],[244u32,4u32,23774u32,1u32],false,7845)
+    assert p.status == 2
+    assert p.frame[0] == 30
+    assert p.frame[1] == 165
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 244
+    assert p.frame[7] == 4
+    assert p.frame[8] == 92
+    assert p.frame[9] == 222
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_43" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[239u32,4u32,10795u32,2u32,2u32],[239u32,4u32,10795u32,2u32],false,37289)
+    assert p.status == 2
+    assert p.frame[0] == 145
+    assert p.frame[1] == 169
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 239
+    assert p.frame[7] == 4
+    assert p.frame[8] == 42
+    assert p.frame[9] == 43
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_44" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[194u32,4u32,22598u32,1u32,3u32],[194u32,4u32,22598u32,1u32],false,21229)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_45" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[67u32,4u32,22134u32,2u32,4u32],[67u32,4u32,22134u32,3u32],false,9841)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_46" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[227u32,4u32,42860u32,2u32,5u32],[227u32,4u32,42860u32,2u32],false,4149)
+    assert p.status == 2
+    assert p.frame[0] == 16
+    assert p.frame[1] == 53
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 227
+    assert p.frame[7] == 4
+    assert p.frame[8] == 167
+    assert p.frame[9] == 108
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_47" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[86u32,4u32,51314u32,4u32,6u32],[86u32,4u32,51314u32,4u32],false,21561)
+    assert p.status == 2
+    assert p.frame[0] == 84
+    assert p.frame[1] == 57
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 86
+    assert p.frame[7] == 4
+    assert p.frame[8] == 200
+    assert p.frame[9] == 114
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate oracle_48" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[183u32,4u32,13846u32,1u32,1u32],[183u32,4u32,13846u32,1u32],false,30333)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_49" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[88u32,4u32,21939u32,2u32,2u32],[88u32,4u32,21939u32,3u32],false,15105)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_50" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[58u32,4u32,22654u32,1u32,3u32],[58u32,4u32,22654u32,1u32],false,42437)
+    assert p.status == 2
+    assert p.frame[0] == 165
+    assert p.frame[1] == 197
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 58
+    assert p.frame[7] == 4
+    assert p.frame[8] == 88
+    assert p.frame[9] == 126
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_51" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[24u32,4u32,38280u32,2u32,4u32],[24u32,4u32,38280u32,2u32],false,64201)
+    assert p.status == 2
+    assert p.frame[0] == 250
+    assert p.frame[1] == 201
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 24
+    assert p.frame[7] == 4
+    assert p.frame[8] == 149
+    assert p.frame[9] == 136
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_52" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[160u32,4u32,62539u32,2u32,5u32],[160u32,4u32,62539u32,2u32],false,48653)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_53" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[47u32,4u32,50076u32,4u32,6u32],[47u32,4u32,50076u32,5u32],false,45969)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_54" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[151u32,4u32,9294u32,1u32,1u32],[151u32,4u32,9294u32,1u32],false,57173)
+    assert p.status == 2
+    assert p.frame[0] == 223
+    assert p.frame[1] == 85
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 151
+    assert p.frame[7] == 4
+    assert p.frame[8] == 36
+    assert p.frame[9] == 78
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_55" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[243u32,4u32,58622u32,2u32,2u32],[243u32,4u32,58622u32,2u32],false,34137)
+    assert p.status == 2
+    assert p.frame[0] == 133
+    assert p.frame[1] == 89
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 243
+    assert p.frame[7] == 4
+    assert p.frame[8] == 228
+    assert p.frame[9] == 254
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_56" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[247u32,4u32,3510u32,1u32,3u32],[247u32,4u32,3510u32,1u32],false,10653)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_57" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[128u32,4u32,15803u32,2u32,4u32],[128u32,4u32,15803u32,3u32],false,36897)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_58" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[38u32,4u32,6666u32,2u32,5u32],[38u32,4u32,6666u32,2u32],false,48357)
+    assert p.status == 2
+    assert p.frame[0] == 188
+    assert p.frame[1] == 229
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 38
+    assert p.frame[7] == 4
+    assert p.frame[8] == 26
+    assert p.frame[9] == 10
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+
+test "sma read gate oracle_59" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[56u32,4u32,41724u32,4u32,6u32],[56u32,4u32,41724u32,4u32],false,62441)
+    assert p.status == 2
+    assert p.frame[0] == 243
+    assert p.frame[1] == 233
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 56
+    assert p.frame[7] == 4
+    assert p.frame[8] == 162
+    assert p.frame[9] == 252
+    assert p.frame[10] == 0
+    assert p.frame[11] == 4
+}
+
+test "sma read gate oracle_60" {
+    let p=sma_read_gate(1,1,2,0,16909060,16909060,true,true,false,[53u32,4u32,1926u32,1u32,1u32],[53u32,4u32,1926u32,1u32],false,47405)
+    assert p.status == 1
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_61" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[154u32,4u32,15711u32,2u32,2u32],[154u32,4u32,15711u32,3u32],false,53425)
+    assert p.status == 0
+    assert p.frame[0] == 0
+    assert p.frame[1] == 0
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 0
+    assert p.frame[6] == 0
+    assert p.frame[7] == 0
+    assert p.frame[8] == 0
+    assert p.frame[9] == 0
+    assert p.frame[10] == 0
+    assert p.frame[11] == 0
+}
+
+test "sma read gate oracle_62" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[49u32,4u32,22510u32,1u32,3u32],[49u32,4u32,22510u32,1u32],false,15989)
+    assert p.status == 2
+    assert p.frame[0] == 62
+    assert p.frame[1] == 117
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 49
+    assert p.frame[7] == 4
+    assert p.frame[8] == 87
+    assert p.frame[9] == 238
+    assert p.frame[10] == 0
+    assert p.frame[11] == 1
+}
+
+test "sma read gate oracle_63" {
+    let p=sma_read_gate(1,1,2,2,16909060,16909060,true,true,false,[181u32,4u32,16026u32,2u32,4u32],[181u32,4u32,16026u32,2u32],false,18041)
+    assert p.status == 2
+    assert p.frame[0] == 70
+    assert p.frame[1] == 121
+    assert p.frame[2] == 0
+    assert p.frame[3] == 0
+    assert p.frame[4] == 0
+    assert p.frame[5] == 6
+    assert p.frame[6] == 181
+    assert p.frame[7] == 4
+    assert p.frame[8] == 62
+    assert p.frame[9] == 154
+    assert p.frame[10] == 0
+    assert p.frame[11] == 2
+}
+

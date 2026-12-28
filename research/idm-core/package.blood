@@ -1,0 +1,1 @@
+Package { name: "idm_core", src: ".", caps: [], test_caps: [] }

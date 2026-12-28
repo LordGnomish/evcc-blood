@@ -1,0 +1,1 @@
+Package { name: "sma_core", src: ".", caps: [], test_caps: [] }

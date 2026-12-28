@@ -1,0 +1,1 @@
+Package { name: "goe_http_core", src: ".", caps: [], test_caps: [] }

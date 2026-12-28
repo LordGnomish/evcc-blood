@@ -1,0 +1,373 @@
+namespace idm_session
+// Closed synthetic session model only. No sockets, device mapping or control authority.
+// A serial owner must retain the returned state; these pure values do not enforce atomic consumption.
+// All times are externally supplied monotonic milliseconds in the same authenticated domain.
+pub struct Session {
+    phase:u32,
+    epoch:u64,
+    transaction:u32,
+    unit:u32,
+    order:u32,
+    profile:u64,
+    device:u64,
+    firmware:u64,
+    started:u64,
+    last:u64,
+    used:u64,
+    frame:[u8;41],
+}
+pub struct StartResult {pub state:Session,pub admitted:bool,pub request:[u8;12]}
+pub struct Sample {
+    pub state:Session,
+    pub status:u32,
+    pub lo_w:u32,
+    pub hi_w:u32,
+    pub capture_lower_ms:u64,
+    pub observed_ms:u64,
+    pub trusted:bool,
+}
+priv fn terminal()->Session {
+    return Session {phase:0,epoch:0,transaction:0,unit:0,order:0,profile:0,device:0,firmware:0,started:0,last:0,used:0,frame:[0u8;41]}
+}
+pub fn new_session(epoch:u64)->Session {
+    let n=terminal()
+    if epoch!=0 {n.phase=1
+        n.epoch=epoch
+    }
+    return n
+}
+priv fn start_denied()->StartResult {return StartResult {state:terminal(),admitted:false,request:[0u8;12]}}
+priv fn result(move s:Session,status:u32)->Sample {
+    return Sample {state:s,status:status,lo_w:0,hi_w:0,capture_lower_ms:0,observed_ms:0,trusted:false}
+}
+// A fixture owner passes explicit synthetic profile and address/encoding attestations.
+// No field/word-order guessing, no automatic discovery. The existing native admission constructs the only FC04 request.
+pub fn start(move s:Session,epoch:u64,now:u64,transaction:u32,ids:[u64;6],field:[u32;6],request:[u32;4],flags:[bool;6],synthetic:bool)->StartResult {
+    if !synthetic || s.phase!=1 || epoch==0 || s.epoch!=epoch || now>18446744073709551415u64 {return start_denied()}
+    let gate=idm_core.idm_read_gate(ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],field,request,flags,transaction)
+    if gate.status!=2 {return start_denied()}
+    let n=Session {phase:2,epoch:epoch,transaction:transaction,unit:field[1],order:field[5],profile:ids[0],device:ids[2],firmware:ids[4],started:now,last:now,used:0,frame:[0u8;41]}
+    return StartResult {state:n,admitted:true,request:gate.frame}
+}
+// Accept bounded fragments (no more than 13 aggregate bytes). 'end' is the synthetic
+// stream-boundary event; exactly one complete frame and confirmed end are required.
+// A zero-byte non-end event is a timer tick. It never renews the total 200 ms deadline.
+@derive(Copy)
+pub struct FeedFlags {pub fresh:bool,pub end:bool}
+pub fn feed(move s:Session,epoch:u64,now:u64,observed:[u64;3],flags:FeedFlags,chunk:[u8;13],size:u64)->Sample {
+    if s.phase!=2 || epoch==0 || epoch!=s.epoch || now<s.last || now<s.started || now-s.started>=200u64 || !flags.fresh {return result(move terminal(),0)}
+    if observed[0]!=s.profile || observed[1]!=s.device || observed[2]!=s.firmware || s.used>13u64 || size>13u64 || size>13u64-s.used {return result(move terminal(),0)}
+    let n=Session {phase:s.phase,epoch:s.epoch,transaction:s.transaction,unit:s.unit,order:s.order,profile:s.profile,device:s.device,firmware:s.firmware,started:s.started,last:now,used:s.used,frame:s.frame}
+    for i in 0u64..size {n.frame[s.used+i]=chunk[i]}
+    n.used=s.used+size
+    if n.used>=9u64 {
+        // Fail closed on exception/malformed header before waiting for a payload.
+        if n.frame[0].to_u32()*256u32+n.frame[1].to_u32()!=n.transaction || n.frame[2]!=0 || n.frame[3]!=0 || n.frame[4]!=0 || n.frame[5]!=7 || n.frame[6].to_u32()!=n.unit || n.frame[7]!=4 || n.frame[8]!=4 {return result(move terminal(),0)}
+    }
+    if !flags.end {return result(move n,1)}
+    if n.used!=13u64 {return result(move terminal(),0)}
+    let first=modbus_frame.parse_read_frame(13,n.transaction,n.unit,4,2,0,n.frame)
+    let second=modbus_frame.parse_read_frame(13,n.transaction,n.unit,4,2,1,n.frame)
+    if !first.valid || !second.valid || first.value>65535 || second.value>65535 {return result(move terminal(),0)}
+    let power=idm_core.idm_power_words(n.order,first.value.to_u16(),second.value.to_u16(),true,true,true)
+    if power.status!=2 {return result(move terminal(),0)}
+    return Sample {state:terminal(),status:2,lo_w:power.lo_w,hi_w:power.hi_w,capture_lower_ms:n.started,observed_ms:now,trusted:false}
+}
+priv fn fixture_start(epoch:u64,now:u64,order:u32)->StartResult {
+    // All profile IDs, PDU addr 123 and fixture order are invented values.
+    return start(move new_session(epoch),epoch,now,4660,[1u64,1u64,2u64,2u64,3u64,3u64],[4122u32,255u32,4u32,123u32,2u32,order],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],true)
+}
+priv fn good()->[u8;13] {return [18u8,52u8,0u8,0u8,0u8,7u8,255u8,4u8,4u8,63u8,128u8,0u8,0u8]}
+priv fn denied(p:Sample)->bool {
+    return p.status==0 && p.lo_w==0 && p.hi_w==0 && !p.trusted && p.capture_lower_ms==0 && p.observed_ms==0 && p.state.phase==0
+}
+priv fn finish(move s:Session,epoch:u64,now:u64,frame:[u8;13],size:u64,end:bool)->Sample {
+    return feed(move s,epoch,now,[1u64,2u64,3u64],FeedFlags {fresh:true,end:end},frame,size)
+}
+test "idm_session_nominal" {
+    let a=fixture_start(11,1000,1)
+    assert a.admitted
+    assert a.request==[18u8,52u8,0u8,0u8,0u8,6u8,255u8,4u8,0u8,123u8,0u8,2u8]
+    let p=finish(move a.state,11,1010,good(),13,true)
+    assert p.status==2
+    assert p.lo_w==1000
+    assert p.hi_w==1000
+    assert p.capture_lower_ms==1000
+    assert p.observed_ms==1010
+    assert !p.trusted
+    assert p.state.phase==0
+}
+test "idm_session_swapped_fixture_order" {
+    let a=fixture_start(11,1000,2)
+    let f=good()
+    f[9]=0
+    f[10]=0
+    f[11]=63
+    f[12]=128
+    let p=finish(move a.state,11,1010,f,13,true)
+    assert p.status==2
+    assert p.lo_w==1000
+    assert p.hi_w==1000
+}
+test "idm_session_valid_zero_not_missing" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[9]=0
+    f[10]=0
+    let p=finish(move a.state,11,1010,f,13,true)
+    assert p.status==2
+    assert p.lo_w==0
+    assert p.hi_w==0
+}
+test "idm_session_partial_then_end" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1010,good(),5,false)
+    assert p.status==1
+    assert p.capture_lower_ms==0
+    let f=good()
+    let tail:[u8;13]=[0u8;13]
+    for i in 0u64..8u64 {tail[i]=f[5+i]}
+    let q=finish(move p.state,11,1100,tail,8,true)
+    assert q.status==2
+    assert q.lo_w==1000
+    assert q.capture_lower_ms==1000
+}
+test "idm_session_complete_without_end_waits" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1010,good(),13,false)
+    assert p.status==1
+    assert !p.trusted
+    assert p.observed_ms==0
+    let q=finish(move p.state,11,1011,[0u8;13],0,true)
+    assert q.status==2
+    assert q.lo_w==1000
+}
+test "idm_session_total_deadline_not_renewed" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1199,good(),13,false)
+    assert p.status==1
+    let q=finish(move p.state,11,1200,[0u8;13],0,true)
+    assert denied(q)
+}
+test "idm_session_second_start_poisoned" {
+    let a=fixture_start(11,1000,1)
+    let b=start(move a.state,11,1001,4661,[1u64,1u64,2u64,2u64,3u64,3u64],[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],true)
+    assert !b.admitted
+    assert b.request==[0u8;12]
+    assert denied(finish(move b.state,11,1010,good(),13,true))
+}
+test "idm_session_completed_replay_denied" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1010,good(),13,true)
+    assert p.status==2
+    assert denied(finish(move p.state,11,1011,good(),13,true))
+}
+test "idm_session_backward_time_after_fragment" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1050,good(),5,false)
+    assert p.status==1
+    assert denied(finish(move p.state,11,1049,good(),5,false))
+}
+test "idm_session_extra_after_full_frame" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1010,good(),13,false)
+    assert p.status==1
+    assert denied(finish(move p.state,11,1011,good(),1,true))
+}
+test "idm_session_nan" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[9]=127
+    f[10]=192
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+test "idm_session_unavailable_stale" {
+    let a=fixture_start(11,1000,1)
+    assert denied(feed(move a.state,11,1010,[1u64,2u64,3u64],FeedFlags {fresh:false,end:true},good(),13))
+}
+
+test "idm_session_stale_epoch" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,12,1010,good(),13,true))
+}
+
+test "idm_session_zero_epoch" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,0,1010,good(),13,true))
+}
+
+test "idm_session_clock_before_start" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,11,999,good(),13,true))
+}
+
+test "idm_session_deadline_equal" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,11,1200,good(),13,true))
+}
+
+test "idm_session_deadline_late" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,11,1210,good(),13,true))
+}
+
+test "idm_session_truncated" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,11,1010,good(),12,true))
+}
+
+test "idm_session_oversized" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,11,1010,good(),14,true))
+}
+
+test "idm_session_empty_end" {
+    let a=fixture_start(11,1000,1)
+    assert denied(finish(move a.state,11,1010,good(),0,true))
+}
+
+test "idm_session_transaction" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[0]=19
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_protocol_hi" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[2]=1
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_protocol_lo" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[3]=1
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_mbap_hi" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[4]=1
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_mbap_length" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[5]=6
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_wrong_unit" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[6]=1
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_wrong_fc" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[7]=3
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_exception_fc" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[7]=132
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_wrong_byte_count" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[8]=2
+    assert denied(finish(move a.state,11,1010,f,13,true))
+}
+
+test "idm_session_profile_change" {
+    let a=fixture_start(11,1000,1)
+    assert denied(feed(move a.state,11,1010,[9u64,2u64,3u64],FeedFlags {fresh:true,end:true},good(),13))
+}
+
+test "idm_session_device_change" {
+    let a=fixture_start(11,1000,1)
+    assert denied(feed(move a.state,11,1010,[1u64,9u64,3u64],FeedFlags {fresh:true,end:true},good(),13))
+}
+
+test "idm_session_firmware_change" {
+    let a=fixture_start(11,1000,1)
+    assert denied(feed(move a.state,11,1010,[1u64,2u64,9u64],FeedFlags {fresh:true,end:true},good(),13))
+}
+
+test "idm_session_non_synthetic_denied" {
+    let a=start(move new_session(11),11,1000,4660,[1u64,1u64,2u64,2u64,3u64,3u64],[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,true,true,false],false)
+    assert !a.admitted
+    assert a.state.phase==0
+}
+test "idm_session_unverified_admission_denied" {
+    let a=start(move new_session(11),11,1000,4660,[1u64,1u64,2u64,2u64,3u64,3u64],[4122u32,255u32,4u32,123u32,2u32,1u32],[255u32,4u32,123u32,2u32],[true,true,true,false,true,false],true)
+    assert !a.admitted
+    assert a.state.phase==0
+}
+test "idm_session_clock_max_denied" {
+    let a=fixture_start(11,18446744073709551615u64,1)
+    assert !a.admitted
+    assert a.state.phase==0
+}
+test "idm_session_all_chunk_splits" {
+    let f=good()
+    for cut in 1u64..13u64 {
+        let a=fixture_start(11,1000,1)
+        let p=finish(move a.state,11,1010,f,cut,false)
+        assert p.status==1
+        let tail:[u8;13]=[0u8;13]
+        for j in 0u64..(13u64-cut) {tail[j]=f[cut+j]}
+        let q=finish(move p.state,11,1011,tail,13u64-cut,true)
+        assert q.status==2
+        assert q.lo_w==1000
+    }
+}
+
+test "idm_session_actual_exception_shape" {
+    let a=fixture_start(11,1000,1)
+    let f=good()
+    f[5]=3
+    f[7]=132
+    f[8]=2
+    assert denied(finish(move a.state,11,1010,f,9,true))
+}
+test "idm_session_last_in_budget" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1199,good(),13,true)
+    assert p.status==2
+    assert p.observed_ms==1199
+}
+test "idm_session_zero_tick_does_not_refresh" {
+    let a=fixture_start(11,1000,1)
+    let p=finish(move a.state,11,1199,[0u8;13],0,false)
+    assert p.status==1
+    assert denied(finish(move p.state,11,1200,good(),13,true))
+}
+test "idm_session_one_byte_fragments" {
+    let a=fixture_start(11,1000,1)
+    let s=a.state
+    let frame=good()
+    for i in 0u64..13u64 {
+        let c:[u8;13]=[0u8;13]
+        c[0]=frame[i]
+        let p=finish(move s,11,1001u64+i,c,1,i==12u64)
+        if i<12u64 {
+            assert p.status==1
+            assert p.lo_w==0
+        } else {
+            assert p.status==2
+            assert p.lo_w==1000
+        }
+        s=p.state
+    }
+}

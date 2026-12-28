@@ -1,0 +1,166 @@
+name: Blood research native
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'prototype-blood-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blood-native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [compiler-smoke, application-native]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pinned compiler and native test gate
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+          BLOOD_TOOLCHAIN: local
+          NO_COLOR: '1'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          tmp=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          export BLOOD_CACHE_DIR="$tmp/cache"
+          export BLOOD_CC=$(command -v clang)
+          test -x "$BLOOD_CC"
+          version=$("$BLOOD_CC" -dumpversion)
+          test "${version%%.*}" -ge 16
+          evidence="$RUNNER_TEMP/blood-evidence"
+          mkdir -p "$tmp/toolchain" "$evidence"
+          file="$tmp/blood-0.0.23-linux-x86_64.tar.gz"
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 180 --output "$file" https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          printf '%s  %s\n' 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a "$file" | sha256sum --check | tee "$evidence/archive-check.txt"
+          tar --extract --gzip --file "$file" --directory "$tmp/toolchain" --no-same-owner --no-same-permissions
+          blood="$tmp/toolchain/blood"
+          test -x "$blood"
+          {
+            git rev-parse HEAD
+            uname -m
+            ldd --version | sed -n '1p'
+            "$BLOOD_CC" --version
+            "$blood" --version
+            sha256sum "$blood"
+          } | tee "$evidence/identity.txt"
+          if [ "$LANE" = compiler-smoke ]; then
+            cd "$tmp"
+            "$blood" new smoke
+            cd smoke
+            expected=1
+          else
+            cd "$GITHUB_WORKSPACE"
+            if ! { test -f package.blood && test -f main.blood && test -f expected-native-tests.txt; }; then
+              echo 'HOLD: reviewed application source or expected native tests missing' | tee "$evidence/hold.txt"
+              exit 1
+            fi
+            "$blood" pkg lock
+            expected=$(cat expected-native-tests.txt)
+            [[ "$expected" =~ ^[1-9][0-9]*$ ]]
+          fi
+          "$blood" check 2>&1 | tee "$evidence/check.txt"
+          "$blood" lint 2>&1 | tee "$evidence/lint.txt"
+          "$blood" test main.blood --engine native 2>&1 | tee "$evidence/native-tests.txt"
+          python3 - "$evidence/native-tests.txt" "$expected" <<'PY'
+          import pathlib, re, sys
+          log = pathlib.Path(sys.argv[1]).read_text()
+          expected = int(sys.argv[2])
+          rows = re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$', log)
+          if len(rows) != 1:
+              raise SystemExit('missing/ambiguous native test summary')
+          listed, picked, executed, passed, failed, skipped, refused = map(int, rows[0])
+          if not (picked == executed == passed == expected and failed == skipped == refused == 0):
+              raise SystemExit(f'native test count mismatch: {rows[0]}, expected={expected}')
+          print(f'Expected/picked/executed/passed: {expected}; failed/skipped/refused: 0')
+          PY
+          if [ "$LANE" = compiler-smoke ]; then
+            "$blood" build --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          else
+            "$blood" build experiment.main --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          fi
+          test -x "$evidence/program"
+          sha256sum "$evidence/program" | tee "$evidence/program.sha256"
+          if [ "$LANE" = compiler-smoke ]; then
+            test "$("$evidence/program")" = 'hello from smoke'
+          else
+            python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
+            python3 scripts/check_tariff_shadow_cli.py "$evidence/program" tariff | tee "$evidence/tariff-cli-tests.txt"
+            python3 scripts/check_goe_shadow_cli.py "$evidence/program" goe | tee "$evidence/goe-cli-tests.txt"
+            python3 scripts/check_charging_client.py "$evidence/program" blood | tee "$evidence/charging-client-tests.txt"
+            python3 scripts/check_battery_shadow_cli.py "$evidence/program" battery | tee "$evidence/battery-cli-tests.txt"
+            python3 scripts/check_joint_cost_cli.py "$evidence/program" joint | tee "$evidence/joint-cost-cli-tests.txt"
+            python3 scripts/check_physical_cli.py "$evidence/program" physical | tee "$evidence/physical-cli-tests.txt"
+            python3 scripts/check_sma_cli.py "$evidence/program" sma | tee "$evidence/sma-cli-tests.txt"
+            python3 scripts/check_sma_read_cli.py "$evidence/program" sma-read | tee "$evidence/sma-read-cli-tests.txt"
+            python3 scripts/check_idm_cli.py "$evidence/program" idm | tee "$evidence/idm-cli-tests.txt"
+            ("$blood" check research/idm-core/main.blood && "$blood" lint research/idm-core/main.blood && "$blood" test research/idm-core/main.blood --engine native) | tee "$evidence/idm-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(132,132,132,0,0,0),rows' "$evidence/idm-core-tests.txt"
+            "$blood" test research/sunspec-core/main.blood --list | tee "$evidence/sunspec-core-list.txt"
+            python3 -c 'import pathlib,re,sys; log=pathlib.Path(sys.argv[1]).read_text(); src=pathlib.Path(sys.argv[2]).read_text(); rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",log); names=re.findall(r"(?m)^sunspec_core\.(sunspec_[a-z0-9_]+) \(depth 0, Direct\) native$",log); expected=re.findall(r"(?m)^test \"(sunspec_[a-z0-9_]+)\" \{$",src); assert len(rows)==1 and tuple(map(int,rows[0]))==(26,26,0,0,0,0,0) and len(names)==len(set(names))==len(expected)==len(set(expected))==26 and set(names)==set(expected),(rows,names,expected)' "$evidence/sunspec-core-list.txt" research/sunspec-core/main.blood
+            ("$blood" check research/sunspec-core/main.blood && "$blood" lint research/sunspec-core/main.blood && "$blood" test research/sunspec-core/main.blood --engine native) | tee "$evidence/sunspec-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0]))==(0,26,26,26,0,0,0),rows' "$evidence/sunspec-core-tests.txt"
+            python3 scripts/test_sunspec_meter_reference.py 2>&1 | tee "$evidence/sunspec-meter-reference-tests.txt"
+            python3 scripts/generate_sunspec_meter_vectors.py | tee "$evidence/sunspec-meter-vectors.txt"
+            "$blood" test research/sunspec-meter-core/main.blood --list | tee "$evidence/sunspec-meter-list.txt"
+            python3 scripts/check_sunspec_meter_gate.py list "$evidence/sunspec-meter-list.txt" fixtures/sunspec-meter-role-v1.json research/sunspec-meter-core/main.blood
+            ("$blood" check research/sunspec-meter-core/main.blood && "$blood" lint research/sunspec-meter-core/main.blood && BLOOD_NO_VERDICT_CACHE=1 "$blood" test research/sunspec-meter-core/main.blood --engine native) | tee "$evidence/sunspec-meter-tests.txt"
+            python3 scripts/check_sunspec_meter_gate.py execution "$evidence/sunspec-meter-tests.txt" fixtures/sunspec-meter-role-v1.json research/sunspec-meter-core/main.blood
+            "$blood" test research/idm-session-core/main.blood --list | tee "$evidence/idm-session-core-list.txt"
+            python3 -c 'import pathlib,re,sys; log=pathlib.Path(sys.argv[1]).read_text(); src=pathlib.Path(sys.argv[2]).read_text(); rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",log); names=re.findall(r"(?m)^idm_session\.(idm_session_[a-z0-9_]+) \(depth 0, Direct\) native$",log); expected=re.findall(r"(?m)^test \"(idm_session_[a-z0-9_]+)\" \{$",src); assert len(rows)==1 and tuple(map(int,rows[0]))==(40,40,0,0,0,0,0) and len(names)==len(set(names))==len(expected)==len(set(expected))==40 and set(names)==set(expected),(rows,names,expected)' "$evidence/idm-session-core-list.txt" research/idm-session-core/main.blood
+            ("$blood" check research/idm-session-core/main.blood && "$blood" lint research/idm-session-core/main.blood && "$blood" test research/idm-session-core/main.blood --engine native) | tee "$evidence/idm-session-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0]))==(0,40,40,40,0,0,0),rows' "$evidence/idm-session-core-tests.txt"
+            ("$blood" check research/sma-core/main.blood && "$blood" lint research/sma-core/main.blood && "$blood" test research/sma-core/main.blood --engine native) | tee "$evidence/sma-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(303,303,303,0,0,0),rows' "$evidence/sma-core-tests.txt"
+            ("$blood" check research/modbus-frame-core/main.blood && "$blood" lint research/modbus-frame-core/main.blood && "$blood" test research/modbus-frame-core/main.blood --engine native) | tee "$evidence/modbus-frame-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(38,38,38,0,0,0),rows' "$evidence/modbus-frame-core-tests.txt"
+            ("$blood" check research/modbus-loopback/main.blood && "$blood" lint research/modbus-loopback/main.blood && "$blood" build loopback_fixture.main --release -o "$evidence/modbus-loopback")
+            sha256sum "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback.sha256"
+            python3 scripts/check_modbus_loopback.py "$evidence/modbus-loopback" | tee "$evidence/modbus-loopback-tests.txt"
+            python3 scripts/check_modbus_multi_loopback.py "$evidence/modbus-loopback" multi | tee "$evidence/modbus-multi-loopback-tests.txt"
+            python3 scripts/check_sma_typed_loopback.py "$evidence/modbus-loopback" sma | tee "$evidence/sma-typed-loopback-tests.txt"
+            python3 scripts/check_hems_mcp.py "$evidence/program" blood | tee "$evidence/hems-mcp-tests.txt"
+            python3 scripts/check_goe_http.py "$evidence/program" goe-http | tee "$evidence/goe-http-tests.txt"
+            standalone="$tmp/goe-http-loopback"
+            mkdir -p "$standalone/goe-http-core" "$standalone/goe-http-transport"
+            cp research/goe-http-loopback/{main.blood,package.blood,workspace.blood} "$standalone/"
+            cp research/goe-http-core/{main.blood,package.blood} "$standalone/goe-http-core/"
+            cp research/goe-http-transport/{main.blood,package.blood} "$standalone/goe-http-transport/"
+            cmp research/goe-http-transport/main.blood "$standalone/goe-http-transport/main.blood"
+            cmp research/goe-http-core/main.blood "$standalone/goe-http-core/main.blood"
+            (cd "$standalone" && "$blood" pkg lock)
+            (cd "$standalone/goe-http-core" && "$blood" check && "$blood" lint && "$blood" test main.blood --engine native) | tee "$evidence/goe-http-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(87,87,87,0,0,0),rows' "$evidence/goe-http-core-tests.txt"
+            (cd "$standalone" && "$blood" check && "$blood" lint && "$blood" build goe_http_loopback.main --release -o "$evidence/goe-http-loopback")
+            sha256sum "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback.sha256"
+            python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-loopback" | tee "$evidence/goe-http-loopback-tests.txt"
+            raw_candidate="$tmp/goe-http-raw"
+            mkdir -p "$raw_candidate/goe-http-core" "$raw_candidate/goe-http-transport"
+            cp research/goe-http-raw/{main.blood,package.blood,workspace.blood} "$raw_candidate/"
+            cp research/goe-http-core/{main.blood,package.blood} "$raw_candidate/goe-http-core/"
+            cp research/goe-http-transport/{main.blood,package.blood} "$raw_candidate/goe-http-transport/"
+            cmp research/goe-http-transport/main.blood "$raw_candidate/goe-http-transport/main.blood"
+            cmp research/goe-http-core/main.blood "$raw_candidate/goe-http-core/main.blood"
+            (cd "$raw_candidate" && "$blood" pkg lock && "$blood" check && "$blood" lint && "$blood" build goe_http_raw.main --release -o "$evidence/goe-http-raw")
+            sha256sum "$evidence/goe-http-raw" | tee "$evidence/goe-http-raw.sha256"
+            python3 scripts/check_goe_http_loopback.py "$evidence/goe-http-raw" raw | tee "$evidence/goe-http-raw-tests.txt"
+            grep -Fx "31/31 actual fixed loopback native HTTP cases passed" "$evidence/goe-http-raw-tests.txt"
+            test "$(grep -c '^PASS raw argument denied ' "$evidence/goe-http-raw-tests.txt")" -eq 3
+          fi
+      - name: Preserve research evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blood-${{ matrix.lane }}-${{ github.sha }}
+          path: ${{ runner.temp }}/blood-evidence/
+          if-no-files-found: warn
+          retention-days: 7

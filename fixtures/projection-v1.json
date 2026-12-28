@@ -1,0 +1,253 @@
+{
+  "schema_version": 1,
+  "base": {
+    "price_micro_eur_kwh": 1,
+    "initial_wh": 100,
+    "floor_wh": 20,
+    "reserve_wh": 20,
+    "charge_limit_wh": 10,
+    "discharge_limit_wh": 10,
+    "action_charge_wh": 5,
+    "action_discharge_wh": 0,
+    "site_gross_wh": 4,
+    "site_gross_limit_wh": 10,
+    "import_wh": 3,
+    "import_limit_wh": 5
+  },
+  "cases": [
+    {
+      "id": "base",
+      "overrides": {},
+      "expected": {
+        "status": 0,
+        "nano_eur": 5
+      }
+    },
+    {
+      "id": "negative_price",
+      "overrides": {
+        "price_micro_eur_kwh": -1
+      },
+      "expected": {
+        "status": 0,
+        "nano_eur": -5
+      }
+    },
+    {
+      "id": "price_below_min",
+      "overrides": {
+        "price_micro_eur_kwh": -1001
+      },
+      "expected": {
+        "status": 1,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "negative_discharge",
+      "overrides": {
+        "action_discharge_wh": -1
+      },
+      "expected": {
+        "status": 1,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "initial_below_min",
+      "overrides": {
+        "initial_wh": -1
+      },
+      "expected": {
+        "status": 1,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "initial_at_max",
+      "overrides": {
+        "initial_wh": 2000
+      },
+      "expected": {
+        "status": 0,
+        "nano_eur": 5
+      }
+    },
+    {
+      "id": "initial_above_max",
+      "overrides": {
+        "initial_wh": 2001
+      },
+      "expected": {
+        "status": 1,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "charge_limit_above_2000",
+      "overrides": {
+        "charge_limit_wh": 2001
+      },
+      "expected": {
+        "status": 2,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "status1_precedence",
+      "overrides": {
+        "charge_limit_wh": 1000001,
+        "initial_wh": 19
+      },
+      "expected": {
+        "status": 1,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "product_2001_exact",
+      "overrides": {
+        "charge_limit_wh": 2000,
+        "discharge_limit_wh": 0
+      },
+      "expected": {
+        "status": 0,
+        "nano_eur": 5
+      }
+    },
+    {
+      "id": "product_2002_rejected",
+      "overrides": {
+        "charge_limit_wh": 1,
+        "discharge_limit_wh": 1000
+      },
+      "expected": {
+        "status": 2,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "initial_below_floor",
+      "overrides": {
+        "initial_wh": 19
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "reserve_below_floor",
+      "overrides": {
+        "reserve_wh": 19
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "reserve_above_initial",
+      "overrides": {
+        "reserve_wh": 101
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "simultaneous_actions",
+      "overrides": {
+        "action_charge_wh": 1,
+        "action_discharge_wh": 1
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "charge_exceeds_limit",
+      "overrides": {
+        "charge_limit_wh": 4
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "discharge_exceeds_available",
+      "overrides": {
+        "initial_wh": 30,
+        "reserve_wh": 20,
+        "action_charge_wh": 0,
+        "action_discharge_wh": 11,
+        "discharge_limit_wh": 20
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "gross_exceeds_limit",
+      "overrides": {
+        "site_gross_wh": 6,
+        "site_gross_limit_wh": 5,
+        "import_wh": 0
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "import_exceeds_limit",
+      "overrides": {
+        "import_limit_wh": 2
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "gross_plus_import_exceeds_limit",
+      "overrides": {
+        "site_gross_wh": 6,
+        "site_gross_limit_wh": 10,
+        "import_wh": 5,
+        "import_limit_wh": 5
+      },
+      "expected": {
+        "status": 3,
+        "nano_eur": 0
+      }
+    },
+    {
+      "id": "positive_price_discharge",
+      "overrides": {
+        "action_charge_wh": 0,
+        "action_discharge_wh": 3
+      },
+      "expected": {
+        "status": 0,
+        "nano_eur": -3
+      }
+    },
+    {
+      "id": "negative_price_discharge",
+      "overrides": {
+        "action_charge_wh": 0,
+        "action_discharge_wh": 3,
+        "price_micro_eur_kwh": -7
+      },
+      "expected": {
+        "status": 0,
+        "nano_eur": 21
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+Package { name: "sunspec_core", src: ".", caps: [], test_caps: [] }

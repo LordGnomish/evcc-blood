@@ -1,0 +1,670 @@
+namespace goe_http_core
+
+// Native read-only reported go-e HTTP data, no actual current/power inference.
+@derive(Copy) pub struct GoeHttpFields {pub shape:u8,pub version_match:u8,pub car_known:u8,pub error_known:u8,pub allowed_known:u8,pub car:u8,pub error:u8,pub allowed:u8,pub alw:u8,pub adi:u8,pub requested:u8}
+@derive(Copy) pub struct GoeHttpResult {pub code:u8,pub car:u8,pub allow:u8,pub allowed_amps:u8,pub requested_amps:u8,pub adapter_16a:u8,pub reported_error:u8}
+
+pub fn goe_http_empty(code:u8,error:u8)->GoeHttpResult {return GoeHttpResult {code:code,car:0,allow:0,allowed_amps:0,requested_amps:0,adapter_16a:0,reported_error:error}}
+pub fn goe_http_gate(x:GoeHttpFields,identity:bool,profile:bool,fresh:bool)->GoeHttpResult {
+    if x.shape!=1 || x.version_match>1 || x.car_known>1 || x.error_known>1 || x.allowed_known>1 || x.alw>1 || x.adi>1 || (x.car_known==0 && x.car!=0) || (x.error_known==0 && x.error!=0) || (x.allowed_known==0 && x.allowed!=0) || (x.car_known==1 && x.car>6) || (x.allowed_known==1 && x.allowed>32) {return goe_http_empty(2,0)}
+    if !identity || !fresh {return goe_http_empty(1,0)}
+    if !profile || x.version_match!=1 {return goe_http_empty(3,0)}
+    if (x.error_known==1 && x.error!=0) || (x.car_known==1 && x.car==5) {return goe_http_empty(4,x.error)}
+    if x.car_known!=1 || x.error_known!=1 || x.allowed_known!=1 || x.car==0 || x.car==6 {return goe_http_empty(1,0)}
+    if x.requested<6 || x.requested>32 || x.allowed>x.requested || (x.adi==1 && x.allowed>16) {return goe_http_empty(5,0)}
+    return GoeHttpResult {code:0,car:x.car,allow:x.alw,allowed_amps:x.allowed,requested_amps:x.requested,adapter_16a:x.adi,reported_error:0}
+}
+priv fn goe_http_fixture()->GoeHttpFields {return GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:1,requested:32}}
+
+test "goe http valid" {let x=goe_http_fixture()
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==2 && v.allowed_amps==16 && v.reported_error==0
+}
+
+test "goe http idle_report" {let x=goe_http_fixture()
+x.car=1
+x.alw=0
+x.allowed=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==1 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http wait" {let x=goe_http_fixture()
+x.car=3
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==3 && v.allowed_amps==16 && v.reported_error==0
+}
+
+test "goe http complete" {let x=goe_http_fixture()
+x.car=4
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==4 && v.allowed_amps==16 && v.reported_error==0
+}
+
+test "goe http identity_unverified" {let x=goe_http_fixture()
+
+let v=goe_http_gate(x,false,true,true)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http profile_unverified" {let x=goe_http_fixture()
+
+let v=goe_http_gate(x,true,false,true)
+assert v.code==3 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http stale" {let x=goe_http_fixture()
+
+let v=goe_http_gate(x,true,true,false)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http version_mismatch" {let x=goe_http_fixture()
+x.version_match=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==3 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http car_null" {let x=goe_http_fixture()
+x.car_known=0
+x.car=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http error_null" {let x=goe_http_fixture()
+x.error_known=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http allowed_null" {let x=goe_http_fixture()
+x.allowed_known=0
+x.allowed=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http initializing" {let x=goe_http_fixture()
+x.car=6
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http unknown_state" {let x=goe_http_fixture()
+x.car=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http reported_fault" {let x=goe_http_fixture()
+x.error=16
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allowed_amps==0 && v.reported_error==16
+}
+
+test "goe http state_error" {let x=goe_http_fixture()
+x.car=5
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http fault_with_null_car" {let x=goe_http_fixture()
+x.car_known=0
+x.car=0
+x.error=17
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allowed_amps==0 && v.reported_error==17
+}
+
+test "goe http future_car_enum" {let x=goe_http_fixture()
+x.car=7
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http invalid_allow" {let x=goe_http_fixture()
+x.alw=2
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http invalid_adapter" {let x=goe_http_fixture()
+x.adi=2
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http invalid_shape" {let x=goe_http_fixture()
+x.shape=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http hidden_null_value" {let x=goe_http_fixture()
+x.car_known=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http bad_known_flag" {let x=goe_http_fixture()
+x.error_known=2
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http allowed_over32" {let x=goe_http_fixture()
+x.allowed=33
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http adapter_limit" {let x=goe_http_fixture()
+x.allowed=17
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http requested_below6" {let x=goe_http_fixture()
+x.requested=5
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http requested_above32" {let x=goe_http_fixture()
+x.requested=33
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http allowed_over_requested" {let x=goe_http_fixture()
+x.requested=10
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allowed_amps==0 && v.reported_error==0
+}
+
+test "goe http nonadapter32" {let x=goe_http_fixture()
+x.adi=0
+x.allowed=32
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==2 && v.allowed_amps==32 && v.reported_error==0
+}
+
+test "goe http charge_not_allowed_report" {let x=goe_http_fixture()
+x.alw=0
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==2 && v.allowed_amps==16 && v.reported_error==0
+}
+
+@derive(Copy)
+priv struct OptionalGoENumber {known:u8,value:u8}
+priv fn goe_http_optional(v:std.json.Value,max:u64)->Option<OptionalGoENumber> {
+    if v.is_null() {return .Some(OptionalGoENumber {known:0,value:0})}
+    let .Some(n)=v.as_i64() else {return .None}
+    if n<0 || n.to_u64()>max {return .None}
+    return .Some(OptionalGoENumber {known:1,value:n.to_u8()})
+}
+priv fn goe_http_version_ok(s:str)->bool {
+    if s.len()==0 || s.len()>32 {return false}
+    let i=0u64
+    while i<s.len() {
+        let c=s.byte(i)
+        if !((c>=48 && c<=57)||(c>=65 && c<=90)||(c>=97 && c<=122)||c==46||c==45||c==95) {return false}
+        i+=1u64
+    }
+    return true
+}
+priv fn goe_http_fields(raw:[u8],expected:str)->Option<GoeHttpFields> {
+    if raw.len()==0 || raw.len()>1024 || !goe_http_version_ok(expected) {return .None}
+    try {
+        let obj=std.json.Value.parse_bytes(raw)?
+        if !obj.is_object() || obj.len()!=7 {return .None}
+        let .Some(car)=goe_http_optional(obj.get("car")?,6) else {return .None}
+        let .Some(err)=goe_http_optional(obj.get("err")?,255) else {return .None}
+        let .Some(acu)=goe_http_optional(obj.get("acu")?,32) else {return .None}
+        let .Some(alw)=obj.get("alw")?.as_bool() else {return .None}
+        let .Some(adi)=obj.get("adi")?.as_bool() else {return .None}
+        let .Some(amp)=obj.get("amp")?.as_i64() else {return .None}
+        let .Some(version)=obj.get("fwv")?.as_str() else {return .None}
+        if amp<0 || amp>255 || !goe_http_version_ok(version) {return .None}
+        let x=GoeHttpFields {shape:1,version_match:if version==expected {1u8} else {0u8},car_known:car.known,error_known:err.known,allowed_known:acu.known,car:car.value,error:err.value,allowed:acu.value,alw:if alw {1u8} else {0u8},adi:if adi {1u8} else {0u8},requested:amp.to_u8()}
+        return .Some(x)
+    } catch {std.json.Bad { .. }=> .None,std.NotFound { .. }=> .None}
+}
+
+pub fn goe_http_parse(raw:[u8],expected:str,identity:bool,profile:bool,fresh:bool)->GoeHttpResult {
+    let .Some(x)=goe_http_fields(raw,expected) else {return goe_http_empty(2,0)}
+    return goe_http_gate(x,identity,profile,fresh)
+}
+// Raw observations are not identity, profile or freshness evidence.
+pub fn goe_http_untrusted(raw:[u8],expected:str)->(GoeHttpResult,u8,u8) {
+    let .Some(x)=goe_http_fields(raw,expected) else {return (goe_http_empty(2,0),0,0)}
+    return (goe_http_gate(x,false,false,false),x.shape,x.version_match)
+}
+
+
+test "goe http untrusted valid_positive" {
+let raw=b"{\"car\":2,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"amp\":16,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted firmware_mismatch" {
+let raw=b"{\"car\":2,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"amp\":16,\"fwv\":\"2.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==0 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted malformed" {
+let raw=b"not json"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==2 && shape==0 && vmatch==0 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted missing_key" {
+let raw=b"{\"car\":2,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==2 && shape==0 && vmatch==0 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted null_numeric" {
+let raw=b"{\"car\":null,\"err\":0,\"acu\":16,\"alw\":true,\"adi\":true,\"amp\":16,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "goe http untrusted reported_fault" {
+let raw=b"{\"car\":4,\"err\":3,\"acu\":0,\"alw\":false,\"adi\":false,\"amp\":0,\"fwv\":\"1.0.0\"}"
+let (v,shape,vmatch)=goe_http_untrusted(raw,"1.0.0")
+assert v.code==1 && shape==1 && vmatch==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle happy_path_all_known" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==2 && v.allow==1 && v.allowed_amps==16 && v.requested_amps==20 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle happy_path_adapter_16a_cap_boundary" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:3,error:0,allowed:16,alw:0,adi:1,requested:32}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==3 && v.allow==0 && v.allowed_amps==16 && v.requested_amps==32 && v.adapter_16a==1 && v.reported_error==0
+}
+
+test "oracle happy_path_allowed_equals_requested" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:1,error:0,allowed:6,alw:1,adi:0,requested:6}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==1 && v.allow==1 && v.allowed_amps==6 && v.requested_amps==6 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle idle_car_1_allowed_0_requested_32_ok" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:1,error:0,allowed:0,alw:0,adi:0,requested:32}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==1 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==32 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_4_complete_ok" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:4,error:0,allowed:10,alw:1,adi:1,requested:16}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==0 && v.car==4 && v.allow==1 && v.allowed_amps==10 && v.requested_amps==16 && v.adapter_16a==1 && v.reported_error==0
+}
+
+test "oracle shape_invalid_wins_over_missing_identity" {
+let x=GoeHttpFields {shape:2,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,false,false,false)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle shape_invalid_and_version_mismatch_shape_wins" {
+let x=GoeHttpFields {shape:2,version_match:0,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle shape_invalid_and_reported_error_shape_wins" {
+let x=GoeHttpFields {shape:2,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:5,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle shape_invalid_and_car_unknown_shape_wins" {
+let x=GoeHttpFields {shape:2,version_match:1,car_known:0,error_known:1,allowed_known:1,car:0,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle version_match_flag_2_invalid" {
+let x=GoeHttpFields {shape:1,version_match:2,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_known_flag_2_invalid" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:2,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle error_known_flag_2_invalid" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:3,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle allowed_known_flag_2_invalid" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:2,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle alw_flag_2_invalid" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:2,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle adi_flag_2_invalid" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:2,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_value_without_known_flag" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:0,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle error_value_without_known_flag" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:0,allowed_known:1,car:2,error:3,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle allowed_value_without_known_flag" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:0,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_above_6_when_known" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:7,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle allowed_above_32_when_known" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:33,alw:1,adi:0,requested:33}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle identity_missing_beats_profile_missing" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,false,false,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle identity_missing_and_version_mismatch_identity_wins" {
+let x=GoeHttpFields {shape:1,version_match:0,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,false,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle fresh_false_beats_profile_missing" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,false,false)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle fresh_false_and_car_5_identity_fresh_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:5,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,false)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle identity_missing_with_error_present" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,false,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle fresh_false_with_reported_error" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,false)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle profile_missing" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,false,true)
+assert v.code==3 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle profile_missing_and_reported_error_profile_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,false,true)
+assert v.code==3 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle version_mismatch_with_profile" {
+let x=GoeHttpFields {shape:1,version_match:0,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==3 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle version_mismatch_beats_reported_error" {
+let x=GoeHttpFields {shape:1,version_match:0,car_known:1,error_known:1,allowed_known:1,car:2,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==3 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle reported_error_blocks_and_is_echoed" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==4
+}
+
+test "oracle car_5_blocks_with_zero_error_echo" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:5,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_5_with_error_echoes_error" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:5,error:2,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==2
+}
+
+test "oracle car_5_and_requested_below_6_fault_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:5,error:0,allowed:16,alw:1,adi:0,requested:3}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle error_blocks_before_bad_requested" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:1,allowed:16,alw:1,adi:0,requested:3}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==1
+}
+
+test "oracle reported_error_and_car_unknown_fault_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:0,error_known:1,allowed_known:1,car:0,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==4
+}
+
+test "oracle reported_error_and_adapter_cap_fault_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:2,allowed:17,alw:1,adi:1,requested:32}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==2
+}
+
+test "oracle car_unknown_blocks" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:0,error_known:1,allowed_known:1,car:0,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_unknown_and_requested_below_6_unknown_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:0,error_known:1,allowed_known:1,car:0,error:0,allowed:16,alw:1,adi:0,requested:3}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_unknown_and_allowed_above_requested_unknown_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:0,error_known:1,allowed_known:1,car:0,error:0,allowed:25,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle error_unknown_blocks" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:0,allowed_known:1,car:2,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle allowed_unknown_blocks" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:0,car:2,error:0,allowed:0,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_0_unknown_blocks" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:0,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle car_6_initializing_or_unknown_blocks" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:6,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle requested_below_6" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:5,alw:1,adi:0,requested:5}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle requested_above_32" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:32,alw:1,adi:0,requested:33}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle allowed_above_requested" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:21,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle adapter_16a_caps_allowed_at_17" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:17,alw:1,adi:1,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==5 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle bad_shape_and_bad_requested_shape_wins" {
+let x=GoeHttpFields {shape:0,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:0,allowed:21,alw:1,adi:0,requested:3}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==2 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle identity_missing_and_reported_error_identity_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:2,error:4,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,false,true,false)
+assert v.code==1 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle profile_missing_and_car_5_profile_wins" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:1,car:5,error:0,allowed:16,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,false,true)
+assert v.code==3 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==0
+}
+
+test "oracle error_blocks_before_allowed_unknown_check" {
+let x=GoeHttpFields {shape:1,version_match:1,car_known:1,error_known:1,allowed_known:0,car:2,error:3,allowed:0,alw:1,adi:0,requested:20}
+
+let v=goe_http_gate(x,true,true,true)
+assert v.code==4 && v.car==0 && v.allow==0 && v.allowed_amps==0 && v.requested_amps==0 && v.adapter_16a==0 && v.reported_error==3
+}

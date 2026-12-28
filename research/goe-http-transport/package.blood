@@ -1,0 +1,1 @@
+Package { name: "goe_http_transport", src: ".", caps: [.Net, .Clock], test_caps: [] }

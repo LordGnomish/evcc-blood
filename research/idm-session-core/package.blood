@@ -1,0 +1,1 @@
+Package { name: "idm_session", src: ".", caps: [], test_caps: [], deps: [Dep { name: "modbus_frame", source: .Path { path: "../modbus-frame-core" }, caps: [] }, Dep { name: "idm_core", source: .Path { path: "../idm-core" }, caps: [] }] }

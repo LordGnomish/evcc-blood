@@ -1,0 +1,1 @@
+Package { name: "goe_http_loopback", src: ".", entry: "goe_http_loopback.main", caps: [.Env, .Stdio, .Net, .Clock], test_caps: [], deps: [Dep { name: "goe_http_core", source: .Path { path: "goe-http-core" }, caps: [] }, Dep { name: "goe_http_transport", source: .Path { path: "goe-http-transport" }, caps: [.Net, .Clock] }] }

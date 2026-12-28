@@ -1,0 +1,180 @@
+namespace loopback_fixture
+
+priv fn parse_shadow_arg(index: u64) -> Option<u32> needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.arg(index) else { return .None }
+    if raw.len() == 0u64 || raw.len() > 10u64 || raw.byte(0u64) == 43u8 { return .None }
+    try {
+        let n = std.text.parse_u64(raw)?
+        if n > 4294967295u64 { return .None }
+        .Some(n.to_u32())
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+// Laboratory-only fixed function-04 query to a numerical IPv4 loopback mock.
+// No production target, credentials, command or live device access.
+priv fn run_single() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll } {
+    let .Some(port) = parse_shadow_arg(0u64) else { return 2 }
+    let .Some(raw) = std.sys.Env.arg(0u64) else { return 2 }
+    if port == 0 || port > 65535 || raw != "${port}" { return 2 }
+    if std.sys.Env.arg(1u64) is .Some(_) { return 2 }
+    try {
+        let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .Some(std.os.Timespec { sec: 0, nsec: 200000000 }))?
+        defer { std.sys.Net.close(move fd) ?? () }
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Net.send(fd, b"\x12\x34\x00\x00\x00\x06\x01\x04\x00\x64\x00\x01")?
+        let p: std.sys.Poller = std.sys.Poll.open()?
+        defer { let _ = try std.sys.Poll.close(mut p) }
+        std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 1u64 }, std.sys.Interest.of(.Readable))?
+        let out: Vec<std.sys.PollEvent> = []
+        let rx: std.bytes.Bytes = std.bytes.Bytes.new()
+        // At most eleven positive reads, each poll bounded to 200ms.
+        let attempts = 0u32
+        while rx.len() < 11u64 && attempts < 11u32 {
+            attempts += 1u32
+            let ready = std.sys.Poll.wait(mut p, mut out, .Some(200000000u64))?
+            if ready == 0u64 { return 1 }
+            let remaining = 11u64 - rx.len()
+            let n = std.sys.Net.recv_upto(fd, mut rx, remaining)?
+            if n == 0u64 { return 1 }
+        }
+        if rx.len() != 11u64 { return 1 }
+        if rx.byte(0u64) != 0x12u8 || rx.byte(1u64) != 0x34u8 || rx.byte(2u64) != 0u8 || rx.byte(3u64) != 0u8 || rx.byte(4u64) != 0u8 || rx.byte(5u64) != 5u8 || rx.byte(6u64) != 1u8 || rx.byte(7u64) != 4u8 || rx.byte(8u64) != 2u8 || rx.byte(9u64) != 0u8 || rx.byte(10u64) > 4u8 { return 1 }
+        let value = rx.byte(10u64)
+        // The synthetic peer must close, no extra bytes allowed.
+        let ready = std.sys.Poll.wait(mut p, mut out, .Some(200000000u64))?
+        if ready == 0u64 { return 1 }
+        let extra = std.bytes.Bytes.new()
+        let n = std.sys.Net.recv_upto(fd, mut extra, 1u64)?
+        if n != 0u64 { return 1 }
+        std.sys.Stdio.write_out("{\"raw\":${value},\"mode\":\"loopback_fixture_only\"}\n")?
+        0
+    } catch { std.sys.IoError { .. } => 1 }
+}
+
+// Same parser as the pure frame library, with network capability only in this mock.
+priv fn run_multi() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll } {
+    let .Some(port) = parse_shadow_arg(1u64) else { return 2 }
+    let .Some(qty) = parse_shadow_arg(2u64) else { return 2 }
+    let .Some(index) = parse_shadow_arg(3u64) else { return 2 }
+    let .Some(a) = std.sys.Env.arg(1u64) else { return 2 }
+    let .Some(b) = std.sys.Env.arg(2u64) else { return 2 }
+    let .Some(c) = std.sys.Env.arg(3u64) else { return 2 }
+    if port == 0 || port > 65535 || qty < 1 || qty > 16 || index >= qty { return 2 }
+    if a != "${port}" || b != "${qty}" || c != "${index}" || std.sys.Env.arg(4u64) is .Some(_) { return 2 }
+    let total = 9u64 + 2u64 * qty.to_u64()
+    try {
+        let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .Some(std.os.Timespec { sec: 0, nsec: 200000000 }))?
+        defer { std.sys.Net.close(move fd) ?? () }
+        std.sys.Net.set_nonblocking(fd, true)?
+        let req: std.bytes.Bytes = std.bytes.Bytes.new()
+        req.push_bytes(b"\x12\x34\x00\x00\x00\x06\x01\x04\x00\x64\x00")
+        req.push_byte(qty.to_u8())
+        std.sys.Net.send(fd, req.view_of())?
+        let p: std.sys.Poller = std.sys.Poll.open()?
+        defer { let _ = try std.sys.Poll.close(mut p) }
+        std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 1u64 }, std.sys.Interest.of(.Readable))?
+        let out: Vec<std.sys.PollEvent> = []
+        let rx: std.bytes.Bytes = std.bytes.Bytes.new()
+        let attempts = 0u32
+        while rx.len() < total && attempts < 41u32 {
+            attempts += 1u32
+            let ready = std.sys.Poll.wait(mut p, mut out, .Some(200000000u64))?
+            if ready == 0u64 { return 1 }
+            let remaining = total - rx.len()
+            let n = std.sys.Net.recv_upto(fd, mut rx, remaining)?
+            if n == 0u64 || n > remaining { return 1 }
+        }
+        if rx.len() != total { return 1 }
+        let ready = std.sys.Poll.wait(mut p, mut out, .Some(200000000u64))?
+        if ready == 0u64 { return 1 }
+        let extra = std.bytes.Bytes.new()
+        if std.sys.Net.recv_upto(fd, mut extra, 1u64)? != 0u64 { return 1 }
+        let frame: [u8; 41] = [0u8;41]
+        for j in 0u64..total { frame[j] = rx.byte(j) }
+        let result = modbus_frame.parse_read_frame(total.to_u32(), 0x1234, 1, 4, qty, index, frame)
+        if !result.valid { return 1 }
+        std.sys.Stdio.write_out("{\"value\":${result.value},\"fixture_only\":true}\n")?
+        0
+    } catch { std.sys.IoError { .. } => 1 }
+}
+
+
+// Laboratory-only typed read from invented profile and numeric IPv4 localhost.
+// The full connect/read/EOF exchange has one monotonic 200ms budget.
+priv fn run_sma() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Some(port) = parse_shadow_arg(1u64) else { return 2 }
+    let .Some(kind) = parse_shadow_arg(2u64) else { return 2 }
+    let .Some(scale) = parse_shadow_arg(3u64) else { return 2 }
+    let .Some(fc) = parse_shadow_arg(4u64) else { return 2 }
+    let .Some(a) = std.sys.Env.arg(1u64) else { return 2 }
+    let .Some(b) = std.sys.Env.arg(2u64) else { return 2 }
+    let .Some(c) = std.sys.Env.arg(3u64) else { return 2 }
+    let .Some(d) = std.sys.Env.arg(4u64) else { return 2 }
+    if a != "${port}" || b != "${kind}" || c != "${scale}" || d != "${fc}" || std.sys.Env.arg(5u64) is .Some(_) { return 2 }
+    if port==0 || port>65535 || scale>4 || (kind==5 && scale!=0) || (fc!=3 && fc!=4) {return 2}
+    let count:u32=if kind==1 || kind==3 {1} else if kind==2 || kind==4 || kind==5 {2} else if kind==6 {4} else {0}
+    if count==0 {return 2}
+    let gate=sma_core.sma_read_gate(101,101,202,202,0x01050a04,0x01050a04,true,true,false,[1u32,fc,0x7f01u32,count,kind],[1u32,fc,0x7f01u32,count],false,0x1234)
+    if gate.status!=2 {return 2}
+    let total=9u64+2u64*count.to_u64()
+    let started: u64 = std.sys.Clock.now()
+    if started > 18446744073509551615u64 { return 1 }
+    let deadline=started+200000000u64
+    try {
+        let fd: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .Some(std.os.Timespec { sec: 0, nsec: 200000000 }))?
+        defer {std.sys.Net.close(move fd) ?? ()}
+        let now=std.sys.Clock.now()
+        if now<started || now>=deadline {return 1}
+        std.sys.Net.set_nonblocking(fd,true)?
+        let req:std.bytes.Bytes=std.bytes.Bytes.new()
+        for j in 0..12u64 {req.push_byte(gate.frame[j])}
+        std.sys.Net.send(fd,req.view_of())?
+        let p:std.sys.Poller=std.sys.Poll.open()?
+        defer {let _ = try std.sys.Poll.close(mut p)}
+        std.sys.Poll.register_fd(mut p,fd.borrow(),std.sys.Token {raw:1u64},std.sys.Interest.of(.Readable))?
+        let out:Vec<std.sys.PollEvent>=[]
+        let rx:std.bytes.Bytes=std.bytes.Bytes.new()
+        let attempts=0u32
+        while rx.len()<total && attempts<17u32 {
+            attempts+=1u32
+            let now=std.sys.Clock.now()
+            if now<started || now>=deadline {return 1}
+            let ready=std.sys.Poll.wait(mut p,mut out,.Some(deadline-now))?
+            if ready==0u64 {return 1}
+            let remaining=total-rx.len()
+            let n=std.sys.Net.recv_upto(fd,mut rx,remaining)?
+            if n==0u64 || n>remaining {return 1}
+        }
+        if rx.len()!=total {return 1}
+        let now=std.sys.Clock.now()
+        if now<started || now>=deadline {return 1}
+        let ready=std.sys.Poll.wait(mut p,mut out,.Some(deadline-now))?
+        if ready==0u64 {return 1}
+        let extra=std.bytes.Bytes.new()
+        if std.sys.Net.recv_upto(fd,mut extra,1u64)?!=0u64 {return 1}
+        let final_time=std.sys.Clock.now()
+        if final_time<started || final_time>=deadline {return 1}
+        let frame:[u8;41]=[0u8;41]
+        for j in 0u64..total {frame[j]=rx.byte(j)}
+        let words:[u16;4]=[0u16;4]
+        for i in 0u64..count.to_u64() {
+            let w=modbus_frame.parse_read_frame(total.to_u32(),0x1234,1,fc,count,i.to_u32(),frame)
+            if !w.valid || w.value>65535 {return 1}
+            words[i]=w.value.to_u16()
+        }
+        let decoded=sma_core.sma_word(kind,count,scale,words)
+        if decoded.status==0 {return 1}
+        std.sys.Stdio.write_out("{\"status\":${decoded.status},\"negative\":${decoded.negative},\"magnitude_decimal_string\":\"${decoded.magnitude}\",\"scale\":${decoded.scale},\"mode\":\"loopback_fixture_only\"}\n")?
+        0
+    } catch {std.sys.IoError {..}=>1}
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let .Some(mode) = std.sys.Env.arg(0u64) else { return 2 }
+    if mode == "multi" { return run_multi() }
+    if mode == "sma" { return run_sma() }
+    return run_single()
+}
