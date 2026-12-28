@@ -1,0 +1,486 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": ".github/workflows/readonly-onboarding-blood-native.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/research-blood-native.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/research-goe-direct.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/research-security.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/shared-wallbox-blood-native.yml",
+      "mode": "100644"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/ev-adapter-slot.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/ev-bridge-mcp.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/ev-observation-receipt.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/fixture-scope.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/native-slice.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/readonly-onboarding.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-chronological-budget.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-forecast-budget.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-goe-http.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-hems-config-binding.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-hems-mcp.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-historical-cost.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-reserve-horizon.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-site-balance.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/shared-wallbox-research.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/sunspec-discovery-research.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/sunspec-meter-role-research.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/tesla-bound-read.md",
+      "mode": "100644"
+    },
+    {
+      "path": "expected-native-tests.txt",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/battery-target-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/charging-client-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/common-predicates-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/goe-quality-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/heat-discretionary-intent-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/hems-whole-slot-admission-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/idm-power-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/idm-session-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/joint-allocation-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/joint-feasibility-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/joint-mincost-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/modbus-read-frame-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/next-slot-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/physical-slot-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/projection-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/readonly-onboarding-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/shared-wallbox-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/sma-firmware-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/sma-read-gate-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/sma-word-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/sunspec-meter-role-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/tariff-horizon-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "100644"
+    },
+    {
+      "path": "main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "package.blood",
+      "mode": "100644",
+      "sha256": "bfab662f397cef1d0a3bd9bbb2ab40b9a75960a67ba667230873bb2cb29549ee"
+    },
+    {
+      "path": "README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "RESEARCH_STATUS.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe_direct/fetch_direct.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe_direct/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe_direct/test_goe_http.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe-http-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe-http-core/package.blood",
+      "mode": "100644",
+      "sha256": "34770b28506019f89e517e38575eba631abb477280940bd9f755b20f6a4286e0"
+    },
+    {
+      "path": "research/goe-http-loopback/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe-http-loopback/package.blood",
+      "mode": "100644",
+      "sha256": "01aa0f982a1ef4c0821f5bf9b6311c51886f39a62d4946a2d38fcdc80a7d8324"
+    },
+    {
+      "path": "research/goe-http-loopback/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe-http-loopback/workspace.blood",
+      "mode": "100644",
+      "sha256": "136d982741b598df54b0b681ae7253aad845251159324ec064286188c8ab0770"
+    },
+    {
+      "path": "research/goe-http-raw/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe-http-raw/package.blood",
+      "mode": "100644",
+      "sha256": "7e3874fa8223f283de9ce1a02e9c0275a778e5ee7c45461a431cd2144e8d0eff"
+    },
+    {
+      "path": "research/goe-http-raw/workspace.blood",
+      "mode": "100644",
+      "sha256": "136d982741b598df54b0b681ae7253aad845251159324ec064286188c8ab0770"
+    },
+    {
+      "path": "research/goe-http-transport/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe-http-transport/package.blood",
+      "mode": "100644",
+      "sha256": "8bff324690e3bb3a32f6c9544e7616d82e02815c233d6305a2618b12a46af387"
+    },
+    {
+      "path": "research/idm-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/idm-core/package.blood",
+      "mode": "100644",
+      "sha256": "9c908d60735b8d04fbc0de6f429328abcd627737d15803efe8dcc1918a5be64a"
+    },
+    {
+      "path": "research/idm-session-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/idm-session-core/package.blood",
+      "mode": "100644",
+      "sha256": "a9012ca2765390ce8eee3c9669b987aa7670785aebb357812a65cc490302b631"
+    },
+    {
+      "path": "research/idm-session-core/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/modbus-frame-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/modbus-frame-core/package.blood",
+      "mode": "100644",
+      "sha256": "99642fe305d521af82584c7d03fbea06934143685095cceec70a3a136ded7c03"
+    },
+    {
+      "path": "research/modbus-loopback/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/modbus-loopback/package.blood",
+      "mode": "100644",
+      "sha256": "24729a2e524b48fecc5f7e2c2ba6217405951c3d313a8b17a61dd60f2c60d44c"
+    },
+    {
+      "path": "research/readonly-onboarding-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/readonly-onboarding-core/package.blood",
+      "mode": "100644",
+      "sha256": "a154ca25d059c073feee56d71c3c8a21804b188185a3cdf3a03126182070cceb"
+    },
+    {
+      "path": "research/shared-wallbox-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/shared-wallbox-core/package.blood",
+      "mode": "100644",
+      "sha256": "e0fbfcccfe1c0149f5c443fd41e66c60f17a0fa5345f15c7e10c644ffe04e2f5"
+    },
+    {
+      "path": "research/sma-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/sma-core/package.blood",
+      "mode": "100644",
+      "sha256": "4f2dde8ba66c17f95b1e70c66b3750d5ae25996ecdf379c845ebca7aeadd9c46"
+    },
+    {
+      "path": "research/sunspec-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/sunspec-core/package.blood",
+      "mode": "100644",
+      "sha256": "db67ab15c45d7e4b95f2f458b229a5e56e341854c8faf3d83020eec2b3c05873"
+    },
+    {
+      "path": "research/sunspec-meter-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/sunspec-meter-core/package.blood",
+      "mode": "100644",
+      "sha256": "f3a39764f3964391fa789b9a48b775ff9f0f59f940059540d2fc94f0ef4b5866"
+    },
+    {
+      "path": "scripts/check_battery_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_charging_client.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_goe_http_loopback.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_goe_http.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_goe_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_hems_mcp.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_idm_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_joint_cost_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_modbus_loopback.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_modbus_multi_loopback.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_physical_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_readonly_onboarding_gate.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_shared_wallbox_gate.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_sma_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_sma_read_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_sma_typed_loopback.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_sunspec_meter_gate.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_tariff_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/generate_readonly_onboarding_vectors.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/generate_shared_wallbox_vectors.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/generate_sunspec_meter_vectors.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/sunspec_meter_reference.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/test_sunspec_meter_reference.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/check_repository.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/check_sarif.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/native-admission.json",
+      "mode": "100644"
+    },
+    {
+      "path": "security/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "security/test_repository.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/test_sarif.py",
+      "mode": "100644"
+    },
+    {
+      "path": "workspace.blood",
+      "mode": "100644",
+      "sha256": "cf471093060e6ee14bc1a74dba94608bc4b81c1a8ccc7407fae451956a90c623"
+    }
+  ]
+}
