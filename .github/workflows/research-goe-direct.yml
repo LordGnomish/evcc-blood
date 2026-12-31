@@ -2,14 +2,13 @@ name: Direct go-e transport research
 on:
   pull_request:
     branches: [main]
-    paths: ['research/goe_direct/**', '.github/workflows/research-goe-direct.yml']
   push:
-    branches: ['research/native-adapter-contracts', 'prototype-blood-*']
-    paths: ['research/goe_direct/**', '.github/workflows/research-goe-direct.yml']
+    branches: [main, 'prototype-blood-*']
 permissions:
   contents: read
 jobs:
   transport:
+    name: go-e transport in C
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -22,12 +21,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
           dpkg-query -W libcurl4-openssl-dev libcurl4t64
-      - name: Compile strict production and test-only fixture transports
-        run: |
-          set -euo pipefail
-          cd research/goe_direct
-          pkg-config --modversion libcurl
-          cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags libcurl) -c fetch_direct.c -o "$RUNNER_TEMP/goe-direct.o"
-          if nm "$RUNNER_TEMP/goe-direct.o" | grep -q cave_goe_http_get_loopback; then exit 1; fi
-          cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags libcurl) test_goe_http.c $(pkg-config --libs libcurl) -lpthread -o "$RUNNER_TEMP/goe-direct-test"
-          timeout 20 "$RUNNER_TEMP/goe-direct-test"
+      - name: Build and run the go-e direct test, plain
+        run: bash research/goe_direct/tests.sh plain
+      - name: Build and run the go-e direct test, checked
+        run: bash research/goe_direct/tests.sh checked
