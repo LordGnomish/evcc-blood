@@ -11,7 +11,7 @@ concurrency:
   group: blood-shared-wallbox-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  native:
+  shared-wallbox-native:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
