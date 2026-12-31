@@ -36,4 +36,5 @@ files = [
     "scripts/test_sunspec_meter_reference.py",
     "security/check_repository.py",
     "security/check_sarif.py",
+    "security/native-admission.json",
 ]
