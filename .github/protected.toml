@@ -41,9 +41,3 @@ path = "security/native-admission.json"
 sha256 = "5237ceb2f22cc4632e7a7615f42191ca0e676e5076acddb95741225b68a48dab"
 reason = "The list of all files gets two new ones: the script with the tests of the C code, and a program that shows that the memory checkers work (C23-3)."
 last_day = 2027-01-31
-
-[[change]]
-path = "security/native-admission.json"
-sha256 = "free"
-reason = "This list has a line for every file, so it changes with every new one. security/check_repository.py compares it with what git has, and a line too many or too few is red."
-last_day = 2027-01-31
