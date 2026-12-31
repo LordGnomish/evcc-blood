@@ -489,6 +489,22 @@
       "path": "workspace.blood",
       "mode": "100644",
       "sha256": "cf471093060e6ee14bc1a74dba94608bc4b81c1a8ccc7407fae451956a90c623"
+    },
+    {
+      "path": ".github/protected.toml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/actions.lock",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/dependency-review.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/gates.yml",
+      "mode": "100644"
     }
   ]
 }
