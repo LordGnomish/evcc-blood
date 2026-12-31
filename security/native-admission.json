@@ -219,7 +219,15 @@
       "mode": "100644"
     },
     {
+      "path": "research/goe_direct/test_checkers.c",
+      "mode": "100644"
+    },
+    {
       "path": "research/goe_direct/test_goe_http.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/goe_direct/tests.sh",
       "mode": "100644"
     },
     {
